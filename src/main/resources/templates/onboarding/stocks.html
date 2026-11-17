@@ -39,9 +39,25 @@
 						<span th:if="${row.id == editingId}" class="muted">（修改中）</span>
 						<button th:unless="${row.id == editingId}" type="submit" form="step-form" class="btn btn-link"
 							th:formaction="@{/welcome/stocks/{id}/edit(id=${row.id})}" formnovalidate>修改</button>
+						<button th:unless="${row.id == editingId}" type="submit" form="step-form" class="btn btn-link"
+							th:formaction="@{/welcome/stocks/{id}/void/ask(id=${row.id})}" formnovalidate>作廢</button>
 					</li>
 				</ul>
 			</div>
+
+			<!-- 作廢確認（DR-056）：伺服器畫的，不用 JavaScript；焦點在「取消」，不小心按 Enter 也不會作廢 -->
+			<section class="confirm-box" th:if="${voidLabel != null}" role="alertdialog" aria-labelledby="void-title">
+				<h2 id="void-title">確定要作廢這筆股票嗎？</h2>
+				<p th:text="${voidLabel}">0050　10 張　73.5 元</p>
+				<p class="muted">作廢後不會出現在清單和持股裡；一次買進自動記的扣款也會一起作廢，但會留下修改紀錄。</p>
+				<form method="post" th:action="@{${voidUrl}}">
+					<input type="hidden" name="voidToken" th:value="${voidToken}">
+					<div class="dialog-actions">
+						<a class="btn btn-link" th:href="@{/welcome/stocks}" autofocus>取消</a>
+						<button type="submit" class="btn btn-primary">確認作廢</button>
+					</div>
+				</form>
+			</section>
 
 			<form id="step-form" class="form-card" method="post" th:action="@{${previewUrl}}" th:object="${form}">
 				<p class="edit-note" th:if="${editingId != null}">正在修改已儲存的資料；改好按「儲存修改」。剛才打到一半的內容會保留，改完自動放回來。</p>
@@ -57,7 +73,7 @@
 							<input type="radio" th:field="*{type}" th:value="${k}">
 							<span th:switch="${k.name()}">
 								<th:block th:case="'BUY'"><strong>一次買進</strong><small>記得哪天、用多少錢買的</small></th:block>
-								<th:block th:case="*"><strong>目前持有（不記得每次怎麼買）</strong><small>填總股數和平均成本，一檔只能有一筆</small></th:block>
+								<th:block th:case="*"><strong>目前持有（不記得每次怎麼買）</strong><small>填總股數和平均成本</small></th:block>
 							</span>
 						</label>
 					</div>

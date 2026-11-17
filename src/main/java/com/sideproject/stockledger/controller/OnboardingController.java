@@ -731,6 +731,58 @@ public class OnboardingController {
 		});
 	}
 
+	// 作廢已儲存的股票（DR-056）：清單的「作廢」→ ask 先把打到一半的內容存成草稿（修改中也一樣）→ GET void 畫面列出要作廢的
+	// 那一筆（伺服器畫的確認區塊，不用 JavaScript）→「確認作廢」帶一次性代號 POST void。規則都在 TradeService.voidTrade。
+
+	@PostMapping(STOCKS_URL + "/{id}/void/ask")
+	public String askVoidStock(@PathVariable Long id, HttpServletRequest request, HttpSession session) {
+		return unlessDone(() -> {
+			onboarding.stockForm(id); // 別人的、不存在或已作廢的 → 404
+			drafts.save(session, STOCKS, formParams(request, session, STOCKS));
+			return "redirect:" + stockUrl(id) + "/void";
+		});
+	}
+
+	@GetMapping(STOCKS_URL + "/{id}/void")
+	public String confirmVoidStock(@PathVariable Long id, HttpSession session, Model model) {
+		return unlessDone(() -> {
+			String label = onboarding.savedStockLabel(id);
+			Optional<Map<String, String[]>> draft = drafts.load(session, STOCKS);
+			Optional<Long> editing = draft.flatMap(OnboardingDrafts::editingId).filter(onboarding::isMyStock);
+			if (draft.isPresent()) {
+				DraftBinder.put(model, bindStock(draft.get()));
+				model.addAttribute("sources", bindSources(draft.get()));
+			}
+			else {
+				model.addAttribute("form", onboarding.blankStock());
+			}
+			model.addAttribute("voidLabel", label);
+			model.addAttribute("voidUrl", stockUrl(id) + "/void");
+			model.addAttribute("voidToken", tokens.issue(session));
+			return stocksPage(model, editing.orElse(null));
+		});
+	}
+
+	@PostMapping(STOCKS_URL + "/{id}/void")
+	public String voidStock(@PathVariable Long id, @RequestParam(required = false) String voidToken,
+			HttpSession session, RedirectAttributes redirect) {
+		return unlessDone(() -> {
+			String label = onboarding.savedStockLabel(id);
+			if (!tokens.consume(session, voidToken)) {
+				redirect.addFlashAttribute("notice", ALREADY_SUBMITTED);
+				return "redirect:" + STOCKS_URL;
+			}
+			try {
+				onboarding.voidStock(id);
+				redirect.addFlashAttribute("notice", "已作廢：" + label);
+			}
+			catch (IllegalArgumentException ex) { // 含 TradeValidationException（例如作廢後持股不夠擔保）
+				redirect.addFlashAttribute("notice", ex.getMessage());
+			}
+			return "redirect:" + STOCKS_URL;
+		});
+	}
+
 	/**
 	 * 資金來源表格的「＋ 加一筆借款」（add）、「拿掉」（remove/{index}）、「改填金額／改填張數」（mode）：
 	 * 同一個表單的按鈕（formaction）送到這裡，不用 JavaScript。照 go() 先拿這次的表單內容，由 Service 改列或換算，

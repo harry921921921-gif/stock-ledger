@@ -1090,6 +1090,87 @@ class OnboardingControllerTest {
 			.containsExactly("第一次使用引導修改");
 	}
 
+	// ---------- 作廢已儲存的股票（DR-056） ----------
+
+	/**
+	 * 已儲存清單每筆有「作廢」：先把打到一半的內容收成草稿，到確認畫面列出要作廢的那筆；確定才作廢（寫修改紀錄，
+	 * 一次買進自動記的現金異動一起作廢），回清單顯示已作廢、打到一半的字還在；同一個代號再按一次不會重複作廢。
+	 */
+	@Test
+	@WithUserDetails(value = "ob-cy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void voidSavedStockAsksThenVoids() throws Exception {
+		MockHttpSession session = new MockHttpSession();
+		Long account = saveAccount(session, "玉山交割戶", "");
+		addStocks();
+		LocalDate today = LocalDate.now(clock);
+		Long opening = saveStock(session, "OPENING", "0050", today.minusDays(20), "5000", "73.5", account, null);
+		Long buy = saveStock(session, "BUY", "0056", today.minusDays(10), "1000", "35.2", account, null);
+
+		mvc.perform(get("/welcome/stocks").session(session))
+			.andExpect(content().string(containsString("/welcome/stocks/" + buy + "/void/ask")))
+			.andExpect(content().string(not(containsString("一檔只能有一筆"))));
+
+		mvc.perform(post("/welcome/stocks/" + buy + "/void/ask").param("stockCode", "2330").session(session)
+			.with(csrf())).andExpect(redirectedUrl("/welcome/stocks/" + buy + "/void"));
+		MvcResult ask = mvc.perform(get("/welcome/stocks/" + buy + "/void").session(session))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString("確定要作廢這筆股票嗎？")))
+			.andExpect(content().string(containsString("0056　1 張　35.2 元")))
+			.andExpect(content().string(containsString("value=\"2330\"")))
+			.andReturn();
+		String token = (String) ask.getModelAndView().getModel().get("voidToken");
+		assertThat(token).isNotNull();
+		assertThat(jdbc.queryForObject("SELECT voided FROM trade WHERE id = ?", Boolean.class, buy)).isFalse();
+
+		mvc.perform(post("/welcome/stocks/" + buy + "/void").param("voidToken", token).session(session).with(csrf()))
+			.andExpect(redirectedUrl("/welcome/stocks"))
+			.andExpect(flash().attribute("notice", "已作廢：0056　1 張　35.2 元"));
+
+		assertThat(jdbc.queryForObject("SELECT voided FROM trade WHERE id = ?", Boolean.class, buy)).isTrue();
+		assertThat(jdbc.queryForObject("SELECT voided FROM cash_movement WHERE trade_id = ?", Boolean.class, buy))
+			.isTrue();
+		assertThat(jdbc.queryForList("SELECT reason FROM trade_revision WHERE trade_id = ?", String.class, buy))
+			.containsExactly("第一次使用引導作廢");
+		assertThat(jdbc.queryForObject("SELECT voided FROM trade WHERE id = ?", Boolean.class, opening)).isFalse();
+		mvc.perform(get("/welcome/stocks").session(session))
+			.andExpect(content().string(containsString("已作廢：0056　1 張　35.2 元")))
+			.andExpect(content().string(not(containsString("/welcome/stocks/" + buy + "/"))))
+			.andExpect(content().string(containsString("0050　5 張　73.5 元")))
+			.andExpect(content().string(containsString("value=\"2330\"")));
+
+		mvc.perform(post("/welcome/stocks/" + buy + "/void").param("voidToken", token).session(session).with(csrf()))
+			.andExpect(status().isNotFound());
+		mvc.perform(post("/welcome/stocks/" + opening + "/void").param("voidToken", token).session(session)
+			.with(csrf()))
+			.andExpect(redirectedUrl("/welcome/stocks"))
+			.andExpect(flash().attribute("notice", OnboardingController.ALREADY_SUBMITTED));
+		assertThat(jdbc.queryForObject("SELECT voided FROM trade WHERE id = ?", Boolean.class, opening)).isFalse();
+	}
+
+	/** 作廢後持股不夠質押擔保：TradeService 擋下，訊息顯示在頁面上方，什麼都沒作廢。 */
+	@Test
+	@WithUserDetails(value = "ob-cy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void voidCollateralStockIsBlocked() throws Exception {
+		MockHttpSession session = new MockHttpSession();
+		Pledge p = pledgeWithStocks(session);
+		Long opening = jdbc.queryForObject("SELECT id FROM trade WHERE stock_id = ?", Long.class, p.stock0050());
+		jdbc.update("INSERT INTO pledge_collateral (user_id, loan_id, stock_id, shares) "
+				+ "SELECT user_id, id, ?, 5000 FROM loan WHERE id = ?", p.stock0050(), p.loan());
+
+		mvc.perform(post("/welcome/stocks/" + opening + "/void/ask").session(session).with(csrf()));
+		String token = (String) mvc.perform(get("/welcome/stocks/" + opening + "/void").session(session))
+			.andReturn()
+			.getModelAndView()
+			.getModel()
+			.get("voidToken");
+		MvcResult blocked = mvc.perform(post("/welcome/stocks/" + opening + "/void").param("voidToken", token)
+			.session(session)
+			.with(csrf())).andExpect(redirectedUrl("/welcome/stocks")).andReturn();
+
+		assertThat((String) blocked.getFlashMap().get("notice")).contains("質押擔保");
+		assertThat(jdbc.queryForObject("SELECT voided FROM trade WHERE id = ?", Boolean.class, opening)).isFalse();
+	}
+
 	// ---------- 資金來源按張數分配（設計文件 3.4，Task 9） ----------
 
 	/**
@@ -1772,7 +1853,13 @@ class OnboardingControllerTest {
 			.session(session)).andExpect(status().isNotFound());
 		mvc.perform(post("/welcome/stocks/" + trade + "/save").param("formToken", "x").session(session).with(csrf()))
 			.andExpect(status().isNotFound());
+		mvc.perform(post("/welcome/stocks/" + trade + "/void/ask").session(session).with(csrf()))
+			.andExpect(status().isNotFound());
+		mvc.perform(get("/welcome/stocks/" + trade + "/void").session(session)).andExpect(status().isNotFound());
+		mvc.perform(post("/welcome/stocks/" + trade + "/void").param("voidToken", "x").session(session).with(csrf()))
+			.andExpect(status().isNotFound());
 
+		assertThat(jdbc.queryForObject("SELECT voided FROM trade WHERE id = ?", Boolean.class, trade)).isFalse();
 		assertThat(jdbc.queryForObject("SELECT start_principal FROM loan WHERE id = ?", BigDecimal.class, loan))
 			.isEqualByComparingTo("1000");
 		assertThat(jdbc.queryForObject("SELECT shares FROM trade WHERE id = ?", Long.class, trade)).isEqualTo(1000L);

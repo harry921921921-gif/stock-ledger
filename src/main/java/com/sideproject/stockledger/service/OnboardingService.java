@@ -135,6 +135,8 @@ public class OnboardingService {
 	/** 引導修改已儲存的資料時自動填的修改原因（設計文件 4，我的判斷）。 */
 	static final String EDIT_REASON = "第一次使用引導修改";
 
+	static final String VOID_REASON = "第一次使用引導作廢";
+
 	static final String OPENING_CANNOT_CLEAR = "這個帳戶已經有初始現金餘額，不能清空；要改請直接填新的金額";
 
 	/**
@@ -424,6 +426,23 @@ public class OnboardingService {
 	public void editStock(Long id, TradeForm form) {
 		requireMyStock(id);
 		trades.edit(id, form, EDIT_REASON);
+	}
+
+	/**
+	 * 作廢已儲存的股票（DR-056）：呼叫股票頁同一個 voidTrade（寫修改紀錄、一次買進自動記的現金異動一起作廢，
+	 * 作廢後持股不夠擔保或賣出就擋下），原因自動填；別人的、不存在或已作廢的 → 404。
+	 */
+	@Transactional
+	public void voidStock(Long id) {
+		requireMyStock(id);
+		trades.voidTrade(id, VOID_REASON);
+	}
+
+	/** 已儲存清單上這一筆的文字（作廢確認畫面與訊息用）；別人的、不存在或已作廢的 → 404。 */
+	@Transactional(readOnly = true)
+	public String savedStockLabel(Long id) {
+		requireMyStock(id);
+		return savedStocks().stream().filter(r -> r.id().equals(id)).findFirst().orElseThrow().label();
 	}
 
 	/**
