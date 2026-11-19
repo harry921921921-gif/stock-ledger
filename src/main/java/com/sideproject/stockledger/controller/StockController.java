@@ -2,6 +2,7 @@ package com.sideproject.stockledger.controller;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import jakarta.servlet.http.HttpSession;
@@ -18,6 +19,7 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
 import com.sideproject.stockledger.dto.AllocationLine;
 import com.sideproject.stockledger.dto.DividendForm;
+import com.sideproject.stockledger.dto.SplitForm;
 import com.sideproject.stockledger.dto.TradeForm;
 import com.sideproject.stockledger.entity.CashAccount;
 import com.sideproject.stockledger.entity.Loan;
@@ -26,6 +28,7 @@ import com.sideproject.stockledger.entity.TradeType;
 import com.sideproject.stockledger.service.CashAccountService;
 import com.sideproject.stockledger.service.LoanService;
 import com.sideproject.stockledger.service.StockSettingService;
+import com.sideproject.stockledger.service.StockSplitService;
 import com.sideproject.stockledger.service.TradeService;
 import com.sideproject.stockledger.service.TradeValidationException;
 
@@ -39,14 +42,18 @@ public class StockController {
 	private static final String TRADE_FORM = "stocks/trade-form";
 	private static final String DIVIDEND_FORM = "stocks/dividend-form";
 
+	private static final String SPLIT_FORM = "stocks/split-form";
+
 	private final TradeService trades;
 	private final LoanService loans;
 	private final CashAccountService accounts;
 	private final FormTokens tokens;
 	private final StockSettingService stockSettings;
+	private final StockSplitService splits;
 
 	public StockController(TradeService trades, LoanService loans, CashAccountService accounts, FormTokens tokens,
-			StockSettingService stockSettings) {
+			StockSettingService stockSettings, StockSplitService splits) {
+		this.splits = splits;
 		this.stockSettings = stockSettings;
 		this.trades = trades;
 		this.loans = loans;
@@ -66,7 +73,8 @@ public class StockController {
 
 	@ModelAttribute("tradeTypes")
 	public TradeType[] tradeTypes() {
-		return TradeType.values();
+		// 分割只能從「股票分割」記（DR-058），一般交易表單不列
+		return Arrays.stream(TradeType.values()).filter(t -> t != TradeType.SPLIT).toArray(TradeType[]::new);
 	}
 
 	@GetMapping("/stocks")
@@ -183,6 +191,46 @@ public class StockController {
 		model.addAttribute("form", new DividendForm(trades.today(), null, code, amount, nhi));
 		model.addAttribute("formToken", tokens.issue(session));
 		return DIVIDEND_FORM;
+	}
+
+	// ---------- 股票分割（DR-058） ----------
+
+	@GetMapping("/stocks/split")
+	public String splitForm(@RequestParam(required = false) String code, Model model, HttpSession session) {
+		model.addAttribute("form", new SplitForm(trades.today(), code, null));
+		model.addAttribute("formToken", tokens.issue(session));
+		return SPLIT_FORM;
+	}
+
+	@PostMapping("/stocks/split")
+	public String recordSplit(@ModelAttribute("form") SplitForm form, BindingResult result,
+			@RequestParam(required = false) String formToken, HttpSession session, Model model,
+			RedirectAttributes redirect) {
+		if (result.hasErrors()) {
+			model.addAttribute("formToken", formToken);
+			return SPLIT_FORM;
+		}
+		if (!tokens.consume(session, formToken)) {
+			redirect.addFlashAttribute("message", "這個表單已經送出過或已失效，沒有重複新增；請在下方確認");
+			return "redirect:/stocks";
+		}
+		Trade saved;
+		try {
+			saved = splits.record(form);
+		}
+		catch (TradeValidationException ex) {
+			tokens.restore(session, formToken);
+			result.reject("invalid", ex.getMessage());
+			model.addAttribute("formToken", formToken);
+			return SPLIT_FORM;
+		}
+		catch (RuntimeException ex) {
+			tokens.restore(session, formToken);
+			throw ex;
+		}
+		redirect.addFlashAttribute("message", "已記錄分割：" + form.stockCode() + " 一股變 " + form.ratio() + " 股（增加 "
+				+ String.format("%,d", saved.getShares()) + " 股，擔保股數也一起乘上 " + form.ratio() + "）");
+		return "redirect:/stocks";
 	}
 
 	@PostMapping("/stocks/dividends/new")

@@ -147,7 +147,8 @@ public final class PortfolioCalculator {
 					}
 					h.own = h.own.add(t.amount().subtract(loanTotal));
 				}
-				case STOCK_DIVIDEND -> {
+				case STOCK_DIVIDEND, SPLIT -> {
+					// 配股與分割（DR-058）：股數增加、總成本不變，借款股數照比例放大
 					if (h.shares > 0) {
 						BigDecimal factor = BigDecimal.valueOf(h.shares + t.shares()).divide(BigDecimal.valueOf(h.shares),
 								SCALE * 2, RoundingMode.HALF_UP);

@@ -1,0 +1,215 @@
+package com.sideproject.stockledger.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.ActiveProfiles;
+
+import com.sideproject.stockledger.FakeTwseConfig;
+import com.sideproject.stockledger.TestcontainersConfig;
+import com.sideproject.stockledger.calculator.Position;
+import com.sideproject.stockledger.dto.CashAccountForm;
+import com.sideproject.stockledger.dto.LoanForm;
+import com.sideproject.stockledger.dto.NewPledgeLine;
+import com.sideproject.stockledger.dto.SplitForm;
+import com.sideproject.stockledger.dto.TradeForm;
+import com.sideproject.stockledger.entity.AppUser;
+import com.sideproject.stockledger.entity.CashAccountType;
+import com.sideproject.stockledger.entity.Loan;
+import com.sideproject.stockledger.entity.LoanOrigin;
+import com.sideproject.stockledger.entity.LoanType;
+import com.sideproject.stockledger.entity.RepaymentMethod;
+import com.sideproject.stockledger.entity.Role;
+import com.sideproject.stockledger.entity.Trade;
+import com.sideproject.stockledger.entity.TradeType;
+import com.sideproject.stockledger.repository.AppUserRepository;
+import com.sideproject.stockledger.security.AppUserDetailsService;
+
+/**
+ * 股票分割（DR-058）：使用者的 00662 在 2026-11-17 一股拆成五股。記一筆「分割」：持股 × 比例、總成本不變（平均成本 ÷ 比例），
+ * 這檔的質押擔保股數一起 × 比例；不扣錢、不算配股。
+ */
+@SpringBootTest
+@ActiveProfiles("test")
+@Import({ TestcontainersConfig.class, FakeTwseConfig.class })
+class StockSplitTest {
+
+	private static final LocalDate PLEDGE_DAY = LocalDate.of(2026, 7, 28);
+
+	private static final LocalDate SPLIT_DAY = LocalDate.of(2026, 8, 17);
+
+	@Autowired
+	private StockSplitService splits;
+
+	@Autowired
+	private LoanService loans;
+
+	@Autowired
+	private TradeService trades;
+
+	@Autowired
+	private CashAccountService accounts;
+
+	@Autowired
+	private AppUserRepository users;
+
+	@Autowired
+	private AppUserDetailsService userDetailsService;
+
+	@Autowired
+	private PasswordEncoder encoder;
+
+	@Autowired
+	private JdbcTemplate jdbc;
+
+	@Autowired
+	private Clock clock;
+
+	private Long settlement;
+
+	private Long stock00662;
+
+	@BeforeEach
+	void setUp() {
+		jdbc.update("DELETE FROM cash_movement_revision");
+		jdbc.update("DELETE FROM cash_movement");
+		jdbc.update("DELETE FROM source_allocation");
+		jdbc.update("DELETE FROM trade_revision");
+		jdbc.update("DELETE FROM trade");
+		jdbc.update("DELETE FROM pledge_collateral");
+		jdbc.update("DELETE FROM rate_setting WHERE loan_id IS NOT NULL");
+		jdbc.update("DELETE FROM loan");
+		jdbc.update("DELETE FROM recurring_item");
+		jdbc.update("DELETE FROM cash_account");
+		jdbc.update("DELETE FROM stock_price");
+		jdbc.update("DELETE FROM dividend");
+		jdbc.update("DELETE FROM stock");
+		if (!users.existsByUsername("sp-amy")) {
+			users.save(AppUser.create("sp-amy", encoder.encode("password123"), "sp-amy", Role.USER,
+					LocalDateTime.now(clock)));
+		}
+		UserDetails details = userDetailsService.loadUserByUsername("sp-amy");
+		SecurityContextHolder.getContext()
+			.setAuthentication(new UsernamePasswordAuthenticationToken(details, null, details.getAuthorities()));
+		settlement = accounts.create(new CashAccountForm("元大交割戶", CashAccountType.SETTLEMENT, "元大證券")).getId();
+		jdbc.update("INSERT INTO stock (code, name, kind, dividends_per_year, updated_at) VALUES "
+				+ "('00646', '元大S&P500', 'ETF', 1, NOW()), ('00662', '富邦NASDAQ', 'ETF', 1, NOW())");
+		stock00662 = jdbc.queryForObject("SELECT id FROM stock WHERE code = '00662'", Long.class);
+	}
+
+	@AfterEach
+	void logout() {
+		SecurityContextHolder.clearContext();
+	}
+
+	/** 質押了 1,000 股 00662 → 1 拆 5：持股 5,000、總成本不變、擔保 5,000；記成一筆不扣錢的「分割」交易（+4,000 股）。 */
+	@Test
+	void splitMultipliesHoldingAndCollateral() {
+		Loan loan = loans.create(pledgeForm(List.of(line("00646", 3000L, "75.15"), line("00662", 1000L, "115.70"))));
+
+		Trade split = splits.record(new SplitForm(SPLIT_DAY, "00662", 5));
+
+		assertThat(split.getType()).isEqualTo(TradeType.SPLIT);
+		assertThat(split.getShares()).isEqualTo(4000L);
+		assertThat(split.getAmount()).isEqualByComparingTo("0");
+		assertThat(split.getAccountId()).isNull();
+		Position p = trades.portfolio().positions().get(stock00662);
+		assertThat(p.shares()).isEqualTo(5000L);
+		assertThat(p.cost()).isEqualByComparingTo("115700");
+		assertThat(loans.collateralOf(loan.getId())).containsEntry(stock00662, 5000L);
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM cash_movement WHERE trade_id = ?", Integer.class,
+				split.getId())).isZero();
+	}
+
+	/** 分割日以後才買的不算：只乘分割日（含）以前的持股。 */
+	@Test
+	void onlyHoldingsUpToSplitDayAreMultiplied() {
+		trades.create(opening("00662", PLEDGE_DAY, 1000L, "115.70"));
+		trades.create(opening("00662", SPLIT_DAY.plusDays(1), 2000L, "23.50"));
+
+		Trade split = splits.record(new SplitForm(SPLIT_DAY, "00662", 5));
+
+		assertThat(split.getShares()).isEqualTo(4000L);
+		assertThat(trades.portfolio().positions().get(stock00662).shares()).isEqualTo(7000L);
+	}
+
+	/** 檢查：比例要是 2～100 的整數；那天沒有持股不能記；日期不能晚於今天；代號要存在。 */
+	@Test
+	void validation() {
+		trades.create(opening("00662", PLEDGE_DAY, 1000L, "115.70"));
+
+		assertThatThrownBy(() -> splits.record(new SplitForm(SPLIT_DAY, "00662", 1)))
+			.isInstanceOf(TradeValidationException.class)
+			.hasMessage("一股變成幾股要填 2～100 的整數（例如一股拆成五股填 5）");
+		assertThatThrownBy(() -> splits.record(new SplitForm(SPLIT_DAY, "00662", null)))
+			.isInstanceOf(TradeValidationException.class)
+			.hasMessage("一股變成幾股要填 2～100 的整數（例如一股拆成五股填 5）");
+		assertThatThrownBy(() -> splits.record(new SplitForm(PLEDGE_DAY.minusDays(1), "00662", 5)))
+			.isInstanceOf(TradeValidationException.class)
+			.hasMessage("00662 在 " + PLEDGE_DAY.minusDays(1) + " 沒有持股，不用記分割");
+		assertThatThrownBy(() -> splits.record(new SplitForm(LocalDate.now(clock).plusDays(1), "00662", 5)))
+			.isInstanceOf(TradeValidationException.class);
+		assertThatThrownBy(() -> splits.record(new SplitForm(SPLIT_DAY, "9999", 5)))
+			.isInstanceOf(TradeValidationException.class);
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade WHERE type = 'SPLIT'", Integer.class)).isZero();
+	}
+
+	/** 分割交易不能用一般的修改改；作廢前要先把擔保改回來（作廢後擔保會超過持股，照原規則擋下）。 */
+	@Test
+	void splitCannotBeEditedAndVoidChecksCollateral() {
+		loans.create(pledgeForm(List.of(line("00662", 1000L, "115.70"))));
+		Trade split = splits.record(new SplitForm(SPLIT_DAY, "00662", 5));
+
+		assertThatThrownBy(() -> trades.edit(split.getId(), new TradeForm(TradeType.SPLIT, SPLIT_DAY, "00662", null,
+				3000L, null, null, null, null, List.of()), null))
+			.isInstanceOf(TradeValidationException.class)
+			.hasMessage("分割不能修改；記錯了請作廢後重新記一筆");
+		assertThatThrownBy(() -> trades.voidTrade(split.getId(), null))
+			.isInstanceOf(TradeValidationException.class)
+			.hasMessageContaining("質押擔保");
+	}
+
+	/** 一般的新增交易不能記分割（要走分割表單，擔保才會一起改）。 */
+	@Test
+	void genericCreateRejectsSplit() {
+		trades.create(opening("00662", PLEDGE_DAY, 1000L, "115.70"));
+
+		assertThatThrownBy(() -> trades.create(new TradeForm(TradeType.SPLIT, SPLIT_DAY, "00662", null, 4000L, null,
+				null, null, null, List.of())))
+			.isInstanceOf(TradeValidationException.class)
+			.hasMessage("股票分割請用「股票分割」記錄");
+	}
+
+	private static TradeForm opening(String code, LocalDate date, long shares, String price) {
+		return new TradeForm(TradeType.OPENING, date, code, null, shares, new BigDecimal(price), null, null, null,
+				List.of());
+	}
+
+	private static NewPledgeLine line(String code, Long shares, String price) {
+		return new NewPledgeLine(code, shares, PLEDGE_DAY, new BigDecimal(price), null);
+	}
+
+	private LoanForm pledgeForm(List<NewPledgeLine> rows) {
+		return new LoanForm("元大質押0728", LoanType.PLEDGE, "元大證券", LoanOrigin.NEW, null, PLEDGE_DAY,
+				new BigDecimal("200000"), new BigDecimal("4.25"), null, settlement, null, null, null,
+				PLEDGE_DAY.plusMonths(6), RepaymentMethod.BULLET, null, null, List.of(), null, null, rows);
+	}
+
+}

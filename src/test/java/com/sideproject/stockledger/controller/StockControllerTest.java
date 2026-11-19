@@ -323,4 +323,18 @@ class StockControllerTest {
 		return users.findByUsername(username).orElseThrow().getId();
 	}
 
+
+	/** 股票分割（DR-058）：股票頁有「股票分割」，分割有自己的表單；一般交易表單不列分割。 */
+	@Test
+	@WithUserDetails(value = "sc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void splitHasOwnForm() throws Exception {
+		mvc.perform(get("/stocks"))
+			.andExpect(content().string(containsString("href=\"/stocks/split\"")));
+		mvc.perform(get("/stocks/split"))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString("一股變成幾股")));
+		mvc.perform(get("/stocks/trades/new"))
+			.andExpect(content().string(org.hamcrest.Matchers.not(containsString("value=\"SPLIT\""))));
+	}
+
 }

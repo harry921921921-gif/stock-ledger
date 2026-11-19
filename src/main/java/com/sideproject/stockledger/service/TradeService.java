@@ -142,6 +142,21 @@ public class TradeService {
 	/** 新增交易。買進與賣出自動記一筆交割戶的現金異動。 */
 	@Transactional
 	public Trade create(TradeForm form) {
+		if (form.type() == TradeType.SPLIT) {
+			throw new TradeValidationException(SPLIT_ONLY);
+		}
+		return save(form);
+	}
+
+	/** 股票分割只能從「股票分割」記（{@link StockSplitService}），擔保股數才會一起改（DR-058）。 */
+	static final String SPLIT_ONLY = "股票分割請用「股票分割」記錄";
+
+	/** 分割交易：只給 {@link StockSplitService} 用（同一個交易裡接著改擔保股數）。 */
+	Trade createSplit(TradeForm form) {
+		return save(form);
+	}
+
+	private Trade save(TradeForm form) {
 		Long userId = currentUser.id();
 		Priced p = priceNew(form);
 		Trade trade = trades.saveAndFlush(newTrade(userId, form.type(), p));
@@ -191,6 +206,9 @@ public class TradeService {
 	public Trade edit(Long id, TradeForm form, String reason) {
 		Long userId = currentUser.id();
 		Trade trade = findMineForEdit(id);
+		if (trade.getType() == TradeType.SPLIT) {
+			throw new TradeValidationException("分割不能修改；記錯了請作廢後重新記一筆");
+		}
 		Priced p = priceEdit(trade, form);
 		String clean = cleanReason(reason);
 		Map<String, String> before = snapshot(trade, allocationText(userId, trade.getId()));
@@ -424,8 +442,8 @@ public class TradeService {
 			accountId = findMyAccount(form.accountId()).getId();
 			// 買賣照真實日期記；早於帳戶初始現金餘額日期的不影響餘額（DR-047），所以不檢查帳戶起點
 		}
-		else if (form.accountId() != null && type == TradeType.STOCK_DIVIDEND) {
-			throw new TradeValidationException("配股不用選帳戶");
+		else if (form.accountId() != null && (type == TradeType.STOCK_DIVIDEND || type == TradeType.SPLIT)) {
+			throw new TradeValidationException(type.label() + "不用選帳戶");
 		}
 		Map<Long, BigDecimal> loanAllocations = allocationsOf(type, form.allocations());
 		BigDecimal price = null;
@@ -456,7 +474,7 @@ public class TradeService {
 					throw new TradeValidationException("實際入帳金額要大於 0");
 				}
 			}
-			case STOCK_DIVIDEND -> amount = BigDecimal.ZERO;
+			case STOCK_DIVIDEND, SPLIT -> amount = BigDecimal.ZERO;
 			default -> throw new TradeValidationException("請選擇交易類型");
 		}
 		BigDecimal loanTotal = loanAllocations.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -514,6 +532,30 @@ public class TradeService {
 				throw new TradeValidationException("「" + loan.getName() + "」出的錢超過它的尚未投入（差 "
 						+ money.plain(undeployed.negate()) + " 元）");
 			}
+		}
+	}
+
+	/** 分割用：這檔股票、某一天（含當天的交易）的持股。日期與代號照一般交易的規則檢查（DR-058）。 */
+	record HeldOn(Stock stock, long shares) {
+	}
+
+	HeldOn heldOn(String stockCode, LocalDate date) {
+		checkDate(date);
+		Stock stock = findStock(stockCode);
+		long shares = 0;
+		for (Trade t : trades.findByUserIdAndVoidedFalse(currentUser.id())) {
+			if (!t.getStockId().equals(stock.getId()) || t.getTradeDate().isAfter(date)) {
+				continue;
+			}
+			shares += t.getType() == TradeType.SELL ? -t.getShares() : t.getShares();
+		}
+		return new HeldOn(stock, shares);
+	}
+
+	/** 分割改完擔保股數後再檢查一次：擔保合計不能超過持股（和賣出、作廢同一個規則）。 */
+	void checkCollateralNow(Long stockId, String message) {
+		if (pledgeStatus.excess(portfolio(), stockId).isPresent()) {
+			throw new TradeValidationException(message);
 		}
 	}
 
