@@ -160,7 +160,7 @@
 						<td th:text="${t.accountName()}">玉山交割戶</td>
 						<td class="actions">
 							<th:block th:unless="${t.voided()}">
-								<a th:href="@{/stocks/trades/{id}/edit(id=${t.id()})}">修改</a>
+								<a th:unless="${t.typeLabel() == '分割'}" th:href="@{/stocks/trades/{id}/edit(id=${t.id()})}">修改</a>
 								<form class="inline-form inline-form-compact" method="post" th:action="@{/stocks/trades/{id}/void(id=${t.id()})}"
 										data-confirm="確定要作廢這筆交易嗎？自動記的現金異動也會一起作廢，但會留下紀錄。">
 									<button type="submit" class="btn btn-link" data-busy-text="作廢中…">作廢</button>
