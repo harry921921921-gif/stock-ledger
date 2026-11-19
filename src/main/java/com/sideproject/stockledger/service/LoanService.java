@@ -1345,7 +1345,7 @@ public class LoanService {
 		}
 		return new LoanCard(loan.getId(), loan.getName(), loan.getBank(), loan.getType().label(),
 				loan.getOrigin().label(), loan.getType() == LoanType.CREDIT, loan.getType() == LoanType.PLEDGE,
-				whole(loan.getOriginalAmount()), whole(remaining), percent(rate),
+				whole(loan.getOriginalAmount()), whole(remaining), ratePercent(rate),
 				monthInterest.setScale(0, RoundingMode.HALF_UP), whole(paidInterest), whole(undeployed), nextDue,
 				nextAmount, periodsLeft, accountNames.getOrDefault(loan.getPayAccountId(), "—"), paidOff, deployedIn,
 				sc.purchases().getOrDefault(loan.getId(), List.of()),
@@ -1487,6 +1487,15 @@ public class LoanService {
 			.toList();
 		return LoanAccrualCalculator.pledgeMonth(f.startBalance(), f.principalChanges(), f.rates(), loan.getStartDate(),
 				payments, month, today);
+	}
+
+	/**
+	 * 年利率（比率）→ 百分比，照使用者填的位數顯示（例如銀行的 2.145%），至少 2 位小數。年利率是輸入值不是算出來的比率，
+	 * 所以不像報酬率那樣四捨五入到 0.01（2026-11-19 審查：2.145% 顯示成 2.15% 看起來像打錯）。
+	 */
+	static BigDecimal ratePercent(BigDecimal ratio) {
+		BigDecimal p = ratio.multiply(HUNDRED).stripTrailingZeros();
+		return p.scale() < 2 ? p.setScale(2, RoundingMode.UNNECESSARY) : p;
 	}
 
 	/** 比率 → 百分比，顯示到 0.01（HALF_UP，spec 第 5 節）。 */

@@ -517,11 +517,14 @@ public class TradeService {
 		}
 	}
 
+	/** 擔保超過持股時訊息最後的修改方式；引導換成指到第 4 步（OnboardingService.voidStock）。 */
+	static final String COLLATERAL_FIX_HINT = "請先到資金來源頁調整擔保股數";
+
 	/** 質押中的擔保股數合計不能超過持股（賣出或改股數後；spec 5.5）。已還清、已作廢的質押不算（PledgeStatusService）。 */
 	private void checkCollateral(Portfolio portfolio, Long stockId) {
 		pledgeStatus.excess(portfolio, stockId).ifPresent(e -> {
 			throw new TradeValidationException("這檔有 " + money.plain(BigDecimal.valueOf(e.pledged()))
-					+ " 股設定為質押擔保，這樣持股只剩 " + money.plain(BigDecimal.valueOf(e.held())) + " 股；請先到資金來源頁調整擔保股數");
+					+ " 股設定為質押擔保，這樣持股只剩 " + money.plain(BigDecimal.valueOf(e.held())) + " 股；" + COLLATERAL_FIX_HINT);
 		});
 	}
 

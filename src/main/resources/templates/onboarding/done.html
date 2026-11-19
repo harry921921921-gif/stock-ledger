@@ -21,6 +21,22 @@
 				<div class="stat-card"><div class="stat-label">借款</div><div class="stat-value" th:text="${summary.loans}">0</div></div>
 				<div class="stat-card"><div class="stat-label">股票</div><div class="stat-value" th:text="${summary.stocks}">0</div></div>
 			</div>
+			<!-- 對帳表（2026-11-19 審查，DR-057）：文字都由 OnboardingService.doneChecks 組好 -->
+			<section class="form-card" th:if="${!#lists.isEmpty(checks)}">
+				<h2>請拿銀行和券商 App 對照下面的數字</h2>
+				<p class="muted">不一樣就按「去改」回到那一步。股票的股數要和券商庫存一樣；質押中的股票不在庫存裡，要加回去比。</p>
+				<table class="table done-checks">
+					<thead><tr><th></th><th>項目</th><th>系統算出來的</th><th></th></tr></thead>
+					<tbody>
+					<tr th:each="c : ${checks}">
+						<td class="muted" th:text="${c.group()}">借款</td>
+						<td th:text="${c.item()}">土銀信貸</td>
+						<td th:text="${c.value()}">剩餘本金 368,912</td>
+						<td><a th:each="l : ${c.links()}" class="btn btn-link" th:href="@{${l.url()}}" th:text="${l.label()}">去改</a></td>
+					</tr>
+					</tbody>
+				</table>
+			</section>
 			<form th:action="@{/welcome/finish}" method="post" class="form-actions">
 				<button type="submit" class="btn btn-primary">到總覽看看</button>
 			</form>

@@ -374,8 +374,9 @@ class OnboardingServiceTest {
 		Long settlement = accounts.create(new CashAccountForm("玉山交割戶", CashAccountType.SETTLEMENT, "玉山證券")).getId();
 
 		assertThat(service.hasSettlementAccount()).isTrue();
-		assertThat(service.savedAccounts()).containsExactly(new SavedRow(bank, "台銀活存（銀行活存）"),
-				new SavedRow(settlement, "玉山交割戶（證券交割戶）"));
+		// DR-057：清單寫出餘額，沒設定初始現金餘額寫「沒填餘額」
+		assertThat(service.savedAccounts()).containsExactly(new SavedRow(bank, "台銀活存（銀行活存）　沒填餘額"),
+				new SavedRow(settlement, "玉山交割戶（證券交割戶）　沒填餘額"));
 	}
 
 	// ---------- 擔保這一步（Task 7） ----------

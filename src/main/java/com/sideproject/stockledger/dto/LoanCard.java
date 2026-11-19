@@ -7,7 +7,7 @@ import java.util.List;
 /**
  * 資金來源頁一筆借款的卡片（設計文件 7；股票階段加「錢在哪」、淨賺、擔保股票與維持率）。數字都由 LoanService 算好，模板只顯示。
  *
- * @param ratePercent        目前年利率（%，到 0.01）
+ * @param ratePercent        目前年利率（%，照填的位數、至少 2 位小數）
  * @param monthInterest      本月利息（應計，整數元）
  * @param paidInterest       累計已付利息（沒作廢的「借款利息」加總）
  * @param undeployed         尚未投入：撥款後還沒分配到買進的金額（由交易推算）

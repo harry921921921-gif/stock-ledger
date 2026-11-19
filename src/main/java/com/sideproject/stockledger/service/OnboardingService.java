@@ -5,6 +5,7 @@ import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -29,6 +30,8 @@ import com.sideproject.stockledger.dto.CollateralForm;
 import com.sideproject.stockledger.dto.CollateralPage;
 import com.sideproject.stockledger.dto.CollateralPick;
 import com.sideproject.stockledger.dto.ConfirmRow;
+import com.sideproject.stockledger.dto.DoneCheck;
+import com.sideproject.stockledger.dto.LoanCard;
 import com.sideproject.stockledger.dto.LoanEditResult;
 import com.sideproject.stockledger.dto.LoanForm;
 import com.sideproject.stockledger.dto.LoanInput;
@@ -69,11 +72,13 @@ public class OnboardingService {
 	private final MoneyFormatter money;
 	private final CashMovementService movements;
 	private final MessageSource messages;
+	private final TotalAssetsService totalAssets;
 
 	public OnboardingService(AppUserRepository users, CurrentUser currentUser, CashAccountService accounts,
 			LoanService loans, TradeService trades, MoneyFormatter money, CashMovementService movements,
-			MessageSource messages) {
+			MessageSource messages, TotalAssetsService totalAssets) {
 		this.messages = messages;
+		this.totalAssets = totalAssets;
 		this.users = users;
 		this.currentUser = currentUser;
 		this.accounts = accounts;
@@ -128,6 +133,55 @@ public class OnboardingService {
 	public OnboardingSummary summary() {
 		int stockCount = (int) trades.portfolio().positions().values().stream().filter(p -> p.shares() > 0).count();
 		return new OnboardingSummary(accounts.listMine().size(), loans.listMine().size(), stockCount);
+	}
+
+	/**
+	 * 完成頁的對帳表（2026-11-19 審查，DR-057）：每個帳戶今天的系統餘額、每筆借款今天的剩餘本金（每月固定還款加下次扣款，
+	 * 有到期日加到期日；質押加擔保股票與維持率）、每檔股票共幾股（其中質押中的股數）。數字都是現有 Service 算的，
+	 * 和總資產頁、資金來源頁、股票頁同一份。
+	 */
+	@Transactional(readOnly = true)
+	public List<DoneCheck> doneChecks() {
+		List<DoneCheck> out = new ArrayList<>();
+		for (CashAccount a : accounts.listMine()) {
+			out.add(new DoneCheck("帳戶", a.getName(), "今天餘額 " + money.plain(totalAssets.systemBalance(a.getId())),
+					List.of(new DoneCheck.Link("去改", "/welcome/accounts/" + a.getId() + "/edit"))));
+		}
+		Map<String, Long> pledgedByCode = new LinkedHashMap<>();
+		for (LoanCard c : loans.fundingView().loans()) {
+			StringBuilder value = new StringBuilder("剩餘本金 " + money.plain(c.remaining()));
+			if (c.credit() && c.nextDue() != null) {
+				value.append("　下次扣款 ").append(c.nextDue()).append(" ").append(money.plain(c.nextAmount()));
+				if (c.periodsLeft() != null) {
+					value.append("（剩 ").append(c.periodsLeft()).append(" 期）");
+				}
+			}
+			if (c.dueDate() != null) {
+				value.append("　到期 ").append(c.dueDate());
+			}
+			List<DoneCheck.Link> links = new ArrayList<>(List.of(new DoneCheck.Link("去改", "/welcome/loans/" + c.id() + "/edit")));
+			if (c.pledge()) {
+				value.append("　").append(c.collateral().isEmpty() ? "還沒設定擔保" : "擔保 " + c.collateral()
+					.stream()
+					.map(l -> l.code() + " " + money.plain(BigDecimal.valueOf(l.shares())) + " 股")
+					.collect(Collectors.joining("、")));
+				if (c.maintenancePercent() != null) {
+					value.append("　維持率 ").append(c.maintenancePercent().toPlainString()).append("%");
+				}
+				links.add(new DoneCheck.Link("改擔保", COLLATERAL_URL + c.id()));
+				if (!c.collateralReleased()) {
+					c.collateral().forEach(l -> pledgedByCode.merge(l.code(), l.shares(), Long::sum));
+				}
+			}
+			out.add(new DoneCheck("借款", c.name(), value.toString(), links));
+		}
+		trades.holdingValues().stream().sorted(Comparator.comparing(TradeService.HoldingValue::code)).forEach(h -> {
+			long pledged = pledgedByCode.getOrDefault(h.code(), 0L);
+			out.add(new DoneCheck("股票", h.label(), "共 " + money.plain(BigDecimal.valueOf(h.shares())) + " 股"
+					+ (pledged > 0 ? "（其中質押 " + money.plain(BigDecimal.valueOf(pledged)) + " 股）" : ""),
+					List.of(new DoneCheck.Link("去改", "/welcome/stocks"))));
+		});
+		return out;
 	}
 
 	// ---------- 帳戶這一步（設計文件 3、3.2、4） ----------
@@ -279,12 +333,18 @@ public class OnboardingService {
 		return new OpeningForm(movements.today(), null);
 	}
 
-	/** 已儲存的帳戶，顯示「名稱（類型）」（樣稿）。 */
+	/**
+	 * 已儲存的帳戶，「名稱（類型）　餘額 50,000（2026-11-19）」；沒設定初始現金餘額寫「沒填餘額」。
+	 * 寫出餘額才看得出哪筆記錯（2026-11-19 審查，DR-057）。
+	 */
 	@Transactional(readOnly = true)
 	public List<SavedRow> savedAccounts() {
 		return accounts.listMine()
 			.stream()
-			.map(a -> new SavedRow(a.getId(), a.getName() + "（" + a.getType().label() + "）"))
+			.map(a -> new SavedRow(a.getId(), a.getName() + "（" + a.getType().label() + "）　"
+					+ movements.findOpening(a.getId())
+						.map(m -> "餘額 " + money.plain(m.getAmount()) + "（" + m.getMovementDate() + "）")
+						.orElse("沒填餘額")))
 			.toList();
 	}
 
@@ -398,9 +458,50 @@ public class OnboardingService {
 	public List<SavedRow> savedLoans() {
 		return loans.listMine()
 			.stream()
-			.map(l -> new SavedRow(l.getId(), l.getName() + "（" + l.repaymentMethodOrLegacy().label()
-					+ (l.getType() == LoanType.PLEDGE ? "、股票質押" : "") + "）"))
+			.map(l -> new SavedRow(l.getId(), savedLoanName(l)))
 			.toList();
+	}
+
+	/**
+	 * 借款這一步的「已儲存」清單：「名稱（還款方式、股票質押）　500,000 元　2026-07-28 撥款　年利率 4.25%　擔保 00646 3,000 股」。
+	 * 質押還沒設定擔保寫「還沒設定擔保」。下拉選單仍用 {@link #savedLoans()} 的短名稱（2026-11-19 審查，DR-057）。
+	 */
+	@Transactional(readOnly = true)
+	public List<SavedRow> savedLoanList() {
+		LocalDate today = movements.today();
+		Map<Long, String> codes = stockCodes();
+		return loans.listMine().stream().map(l -> {
+			String label = savedLoanName(l) + "　" + money.plain(l.getStartPrincipal()) + " 元　" + l.getStartDate()
+					+ " 撥款　年利率 " + LoanService.ratePercent(loans.currentRate(l, today)) + "%";
+			if (l.getType() == LoanType.PLEDGE) {
+				label += "　" + collateralText(loans.collateralOf(l.getId()), codes);
+			}
+			return new SavedRow(l.getId(), label);
+		}).toList();
+	}
+
+	private static String savedLoanName(Loan l) {
+		return l.getName() + "（" + l.repaymentMethodOrLegacy().label()
+				+ (l.getType() == LoanType.PLEDGE ? "、股票質押" : "") + "）";
+	}
+
+	/** 「擔保 0050 3,000 股、009816 7,000 股」；沒有擔保股票是「還沒設定擔保」。 */
+	private String collateralText(Map<Long, Long> collateral, Map<Long, String> codes) {
+		if (collateral.isEmpty()) {
+			return "還沒設定擔保";
+		}
+		return "擔保 " + collateral.entrySet()
+			.stream()
+			.map(e -> codes.getOrDefault(e.getKey(), "（已沒有持股）") + " " + money.plain(BigDecimal.valueOf(e.getValue()))
+					+ " 股")
+			.collect(Collectors.joining("、"));
+	}
+
+	/** 目前持股的股票 id → 代號（擔保股票的文字用）。 */
+	private Map<Long, String> stockCodes() {
+		return trades.holdingValues()
+			.stream()
+			.collect(Collectors.toMap(TradeService.HoldingValue::stockId, TradeService.HoldingValue::code, (a, b) -> a));
 	}
 
 	/** 往來帳戶的選項（自己的帳戶）。 */
@@ -435,7 +536,17 @@ public class OnboardingService {
 	@Transactional
 	public void voidStock(Long id) {
 		requireMyStock(id);
-		trades.voidTrade(id, VOID_REASON);
+		try {
+			trades.voidTrade(id, VOID_REASON);
+		}
+		catch (TradeValidationException ex) {
+			// 人在引導裡：被擔保擋下時指到第 4 步，不叫使用者跳去資金來源頁（2026-11-19 審查）
+			String msg = ex.getMessage();
+			throw msg != null && msg.endsWith(TradeService.COLLATERAL_FIX_HINT)
+					? new TradeValidationException(msg.substring(0, msg.length() - TradeService.COLLATERAL_FIX_HINT.length())
+							+ "請先到第 4 步「擔保」把那筆借款的擔保股數改小")
+					: ex;
+		}
 	}
 
 	/** 已儲存清單上這一筆的文字（作廢確認畫面與訊息用）；別人的、不存在或已作廢的 → 404。 */
@@ -912,8 +1023,33 @@ public class OnboardingService {
 					? money.plain(BigDecimal.valueOf(shares / SHARES_PER_LOT)) + " 張"
 					: money.plain(BigDecimal.valueOf(shares)) + " 股";
 			return new SavedRow(t.getId(), f.stockCode() + "　" + size + "　" + decimal(f.price()) + " 元"
-					+ savedSources(t, f.allocations(), names));
+					+ savedSources(t, f.allocations(), names) + "　" + f.date() + " " + kindLabel(f.type()));
 		}).toList();
+	}
+
+	/**
+	 * 股票確認畫面的提醒（不擋存檔，2026-11-19 審查，DR-057）：同一檔已經記過（DR-055 允許好幾筆）時，列出已記的日期與股數、
+	 * 加上這筆共幾股，請使用者對照券商庫存，避免重複記。修改時不算正在改的那一筆。不加交易，理由同 {@link #sourceTable}。
+	 */
+	public List<String> stockWarnings(Long id, TradeForm form) {
+		if (form == null || form.stockCode() == null || form.shares() == null) {
+			return List.of();
+		}
+		String code = form.stockCode().strip();
+		List<TradeForm> same = wizardTrades().stream()
+			.filter(t -> !t.getId().equals(id))
+			.map(t -> trades.form(t.getId()))
+			.filter(f -> f.stockCode().equalsIgnoreCase(code))
+			.sorted(Comparator.comparing(TradeForm::date))
+			.toList();
+		if (same.isEmpty()) {
+			return List.of();
+		}
+		long total = form.shares() + same.stream().mapToLong(TradeForm::shares).sum();
+		return List.of(code + " 已經記了：" + same.stream()
+			.map(f -> f.date() + " " + money.plain(BigDecimal.valueOf(f.shares())) + " 股")
+			.collect(Collectors.joining("、")) + "；加上這筆共 " + money.plain(BigDecimal.valueOf(total))
+				+ " 股。請對照券商庫存（質押中的股數也要算進去），確定不是重複記。");
 	}
 
 	private String savedSources(Trade trade, List<AllocationLine> lines, Map<Long, String> names) {
@@ -976,8 +1112,17 @@ public class OnboardingService {
 		List<CollateralPage.Row> rows = trades.holdingValues()
 			.stream()
 			.sorted(Comparator.comparing(TradeService.HoldingValue::code))
-			.map(h -> new CollateralPage.Row(h.stockId(), h.code(), h.label(), h.shares(), pledged.get(h.stockId()),
-					Math.max(0, h.shares() - elsewhere.getOrDefault(h.stockId(), 0L))))
+			.map(h -> {
+				long other = elsewhere.getOrDefault(h.stockId(), 0L);
+				long available = Math.max(0, h.shares() - other);
+				String note = "持有 " + money.plain(BigDecimal.valueOf(h.shares()));
+				if (other > 0) {
+					note += "，其中 " + money.plain(BigDecimal.valueOf(other)) + " 已押給其他借款，還能押 "
+							+ money.plain(BigDecimal.valueOf(available));
+				}
+				return new CollateralPage.Row(h.stockId(), h.code(), h.label(), h.shares(), pledged.get(h.stockId()),
+						available, note);
+			})
 			.toList();
 		List<String> saved = rows.stream()
 			.filter(r -> r.pledged() != null)

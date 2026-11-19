@@ -45,7 +45,7 @@
 									th:checked="${pick != null and pick.stockId() == r.stockId()}"
 									th:attr="aria-label=|拿 ${r.label()} 去擔保|"></td>
 							<td th:title="${r.label()}"><span th:text="${r.label()}">0050 元大台灣50</span><br>
-								<small class="muted" th:text="|持有 ${#numbers.formatInteger(r.held(), 1, 'COMMA')}|">持有 5,000</small></td>
+								<small class="muted" th:text="${r.heldNote()}">持有 5,000</small></td>
 							<td class="num">
 								<input th:if="${pick != null}" type="text" inputmode="numeric"
 									th:field="*{collateral[__${it.index}__].shares}" th:attr="aria-label=|${r.label()} 的擔保股數|">

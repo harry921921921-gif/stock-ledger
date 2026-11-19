@@ -1124,7 +1124,7 @@ class OnboardingControllerTest {
 
 		mvc.perform(post("/welcome/stocks/" + buy + "/void").param("voidToken", token).session(session).with(csrf()))
 			.andExpect(redirectedUrl("/welcome/stocks"))
-			.andExpect(flash().attribute("notice", "已作廢：0056　1 張　35.2 元"));
+			.andExpect(flash().attribute("notice", "已作廢：0056　1 張　35.2 元　" + today.minusDays(10) + " 一次買進"));
 
 		assertThat(jdbc.queryForObject("SELECT voided FROM trade WHERE id = ?", Boolean.class, buy)).isTrue();
 		assertThat(jdbc.queryForObject("SELECT voided FROM cash_movement WHERE trade_id = ?", Boolean.class, buy))
@@ -1167,8 +1167,102 @@ class OnboardingControllerTest {
 			.session(session)
 			.with(csrf())).andExpect(redirectedUrl("/welcome/stocks")).andReturn();
 
-		assertThat((String) blocked.getFlashMap().get("notice")).contains("質押擔保");
+		assertThat((String) blocked.getFlashMap().get("notice")).contains("質押擔保")
+			.contains("第 4 步「擔保」")
+			.doesNotContain("資金來源頁");
 		assertThat(jdbc.queryForObject("SELECT voided FROM trade WHERE id = ?", Boolean.class, opening)).isFalse();
+	}
+
+	// ---------- 記錯了看得出來（2026-11-19 審查，DR-057） ----------
+
+	/**
+	 * 已儲存清單寫出關鍵數字，看得出哪筆記錯：帳戶加今天的餘額與日期；借款加金額、撥款日、年利率（照填的位數）、擔保股票；
+	 * 股票加日期與記法（同一檔好幾筆時分得出來）。
+	 */
+	@Test
+	@WithUserDetails(value = "ob-cy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void savedListsShowKeyNumbers() throws Exception {
+		MockHttpSession session = new MockHttpSession();
+		Pledge p = pledgeWithStocks(session);
+		LocalDate today = LocalDate.now(clock);
+		jdbc.update("INSERT INTO pledge_collateral (user_id, loan_id, stock_id, shares) "
+				+ "SELECT user_id, id, ?, 3000 FROM loan WHERE id = ?", p.stock0050(), p.loan());
+
+		mvc.perform(get("/welcome/accounts").session(session))
+			.andExpect(content().string(containsString("玉山交割戶（證券交割戶）　沒填餘額")));
+		mvc.perform(get("/welcome/loans").session(session))
+			.andExpect(content().string(containsString("玉山質押（到期一次還本金＋利息、股票質押）　500,000 元　"
+					+ today.minusDays(60) + " 撥款　年利率 2.50%　擔保 0050 3,000 股")));
+		mvc.perform(get("/welcome/stocks").session(session))
+			.andExpect(content().string(containsString("0050　5 張　73.5 元　" + today.minusDays(20) + " 目前持有")))
+			.andExpect(content().string(containsString("0056　1 張　35.2 元　" + today.minusDays(10) + " 一次買進")));
+	}
+
+	/** 同一檔再記一筆：確認畫面提醒已經記了哪幾筆、加起來共幾股，請對照券商庫存（不擋存檔）。 */
+	@Test
+	@WithUserDetails(value = "ob-cy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void sameStockAgainWarnsOnConfirm() throws Exception {
+		MockHttpSession session = new MockHttpSession();
+		Long account = saveAccount(session, "玉山交割戶", "");
+		addStocks();
+		LocalDate today = LocalDate.now(clock);
+		saveStock(session, "OPENING", "0050", today.minusDays(20), "3000", "107.25", account, null);
+
+		MvcResult preview = mvc.perform(stockPost("/welcome/stocks/preview", "OPENING", "0050", today.minusDays(5),
+				"2000", "102.93", account, null).session(session))
+			.andExpect(content().string(containsString("確認要儲存這筆股票嗎？")))
+			.andReturn();
+
+		@SuppressWarnings("unchecked")
+		List<String> warnings = (List<String>) preview.getModelAndView().getModel().get("warnings");
+		assertThat(warnings).containsExactly("0050 已經記了：" + today.minusDays(20)
+				+ " 3,000 股；加上這筆共 5,000 股。請對照券商庫存（質押中的股數也要算進去），確定不是重複記。");
+
+		mvc.perform(stockPost("/welcome/stocks/preview", "OPENING", "0056", today.minusDays(5), "1000", "35", account,
+				null).session(session))
+			.andExpect(content().string(not(containsString("已經記了"))));
+	}
+
+	/** 擔保頁：別的質押已經押了這檔時，寫出持有幾股、別的借款押了幾股、還能押幾股。 */
+	@Test
+	@WithUserDetails(value = "ob-cy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void collateralShowsSharesPledgedElsewhere() throws Exception {
+		MockHttpSession session = new MockHttpSession();
+		Pledge p = pledgeWithStocks(session);
+		LocalDate today = LocalDate.now(clock);
+		Long second = saveLoan(session, p.account(), today.minusDays(30), "100000", today.plusDays(300));
+		jdbc.update("INSERT INTO pledge_collateral (user_id, loan_id, stock_id, shares) "
+				+ "SELECT user_id, id, ?, 3000 FROM loan WHERE id = ?", p.stock0050(), p.loan());
+
+		mvc.perform(get("/welcome/collateral/" + second).session(session))
+			.andExpect(content().string(containsString("持有 5,000，其中 3,000 已押給其他借款，還能押 2,000")))
+			.andExpect(content().string(containsString("持有 1,000")));
+	}
+
+	/**
+	 * 完成頁是對帳表：每個帳戶今天的餘額、每筆借款今天的剩餘本金（質押加擔保與維持率）、每檔股票共幾股（其中質押幾股），
+	 * 各有「去改」連回那一步；提醒對照銀行與券商 App。
+	 */
+	@Test
+	@WithUserDetails(value = "ob-cy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void donePageIsChecklist() throws Exception {
+		MockHttpSession session = new MockHttpSession();
+		Pledge p = pledgeWithStocks(session);
+		jdbc.update("INSERT INTO pledge_collateral (user_id, loan_id, stock_id, shares) "
+				+ "SELECT user_id, id, ?, 3000 FROM loan WHERE id = ?", p.stock0050(), p.loan());
+		Long account = p.account();
+
+		mvc.perform(get("/welcome/done").session(session))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString("請拿銀行和券商 App 對照下面的數字")))
+			.andExpect(content().string(containsString("玉山交割戶")))
+			.andExpect(content().string(containsString("/welcome/accounts/" + account + "/edit")))
+			.andExpect(content().string(containsString("剩餘本金 500,000")))
+			.andExpect(content().string(containsString("擔保 0050 3,000 股")))
+			.andExpect(content().string(containsString("/welcome/loans/" + p.loan() + "/edit")))
+			.andExpect(content().string(containsString("/welcome/collateral/" + p.loan())))
+			.andExpect(content().string(containsString("共 5,000 股（其中質押 3,000 股）")))
+			.andExpect(content().string(containsString("共 1,000 股")));
 	}
 
 	// ---------- 資金來源按張數分配（設計文件 3.4，Task 9） ----------

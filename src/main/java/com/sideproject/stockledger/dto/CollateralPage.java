@@ -23,8 +23,10 @@ public record CollateralPage(Long loanId, String loanName, List<Row> rows, BigDe
 	 * @param held      目前持有股數
 	 * @param pledged   這筆質押目前的擔保股數；沒有擔保這檔是 null
 	 * @param available 這筆質押還能押的股數：持有股數扣掉其他沒作廢的質押已經押的（不會小於 0）；表單預設用這個
+	 * @param heldNote  持股說明：「持有 1,000」；別的質押押了這檔時「持有 8,000，其中 6,000 已押給其他借款，還能押 2,000」
 	 */
-	public record Row(Long stockId, String code, String label, long held, Long pledged, long available) {
+	public record Row(Long stockId, String code, String label, long held, Long pledged, long available,
+			String heldNote) {
 	}
 
 }

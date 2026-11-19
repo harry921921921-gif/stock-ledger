@@ -116,6 +116,7 @@ public class OnboardingController {
 		return unlessDone(() -> {
 			model.addAttribute("stepNumber", 5);
 			model.addAttribute("summary", onboarding.summary());
+			model.addAttribute("checks", onboarding.doneChecks());
 			model.addAttribute("backUrl", onboarding.doneBackUrl()); // 最後一個擔保頁，沒有質押回股票（設計文件 4）
 			model.addAttribute("skipped", onboarding.collateralSkipped() ? List.of(4) : List.of());
 			return "onboarding/done";
@@ -621,7 +622,7 @@ public class OnboardingController {
 
 	private String loansPage(Model model, Long editingId) {
 		model.addAttribute("stepNumber", 2);
-		model.addAttribute("saved", onboarding.savedLoans());
+		model.addAttribute("saved", onboarding.savedLoanList());
 		model.addAttribute("editingId", editingId);
 		model.addAttribute("myAccounts", onboarding.myAccounts());
 		model.addAttribute("repaymentMethods", RepaymentMethod.values());
@@ -830,7 +831,8 @@ public class OnboardingController {
 		model.addAttribute("sources", sources);
 		String token = input.ok() ? confirmToken(request, session, OnboardingDrafts.target(STOCKS, id, null)) : null;
 		List<ConfirmRow> rows = input.ok() ? onboarding.rowsFor(input) : List.of();
-		showConfirm(model, STOCKS, id == null ? "股票" : "修改", rows, List.of(), input.errors(),
+		showConfirm(model, STOCKS, id == null ? "股票" : "修改", rows,
+				input.ok() ? onboarding.stockWarnings(id, input.form()) : List.of(), input.errors(),
 				stockUrl(id) + "/save", token);
 		return stocksPage(model, id);
 	}

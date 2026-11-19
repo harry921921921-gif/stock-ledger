@@ -278,6 +278,20 @@ class FundingControllerTest {
 			.andExpect(content().string(containsString("href=\"/funding\"")));
 	}
 
+	/** 年利率照填的位數顯示（銀行寫 2.14500%），不四捨五入到 2 位；至少 2 位小數（2.5 → 2.50）。 */
+	@Test
+	@WithUserDetails(value = "fc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void rateShowsAllEnteredDecimals() throws Exception {
+		MockHttpSession session = new MockHttpSession();
+		var params = creditParams();
+		params.set("annualRatePercent", "2.145");
+		mvc.perform(post("/funding/new").session(session).with(csrf()).param("formToken", openNewForm(session))
+				.params(params)).andExpect(redirectedUrl("/funding"));
+
+		mvc.perform(get("/funding"))
+			.andExpect(content().string(containsString("<dd>2.145%</dd>")));
+	}
+
 	private Long createPledge() throws Exception {
 		MockHttpSession session = new MockHttpSession();
 		var params = creditParams();
