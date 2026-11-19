@@ -51,6 +51,7 @@ import com.sideproject.stockledger.entity.Loan;
 import com.sideproject.stockledger.entity.RateKind;
 import com.sideproject.stockledger.entity.SourceAllocation;
 import com.sideproject.stockledger.entity.Stock;
+import com.sideproject.stockledger.entity.StockMarket;
 import com.sideproject.stockledger.entity.StockPrice;
 import com.sideproject.stockledger.entity.Trade;
 import com.sideproject.stockledger.entity.TradeRevision;
@@ -410,7 +411,8 @@ public class TradeService {
 					mv == null ? null
 							: StockMetricsCalculator.totalReturnPercent(mv, pos.dividends(), pos.cost()).orElse(null),
 					whole(pos.dividends()), annual, stock.getDividendsPerYear(), sourcesLabel(pos, loanNames),
-					pledgedByStock.getOrDefault(pos.stockId(), 0L)));
+					pledgedByStock.getOrDefault(pos.stockId(), 0L),
+					stock.getMarket() == StockMarket.TPEX ? StockMarket.TPEX.label() : null));
 		}
 		holdings.sort(Comparator.comparing((HoldingRow h) -> h.marketValue() == null ? h.cost() : h.marketValue())
 			.reversed());
@@ -944,7 +946,7 @@ public class TradeService {
 			throw new TradeValidationException("請輸入股票代號");
 		}
 		return stocks.findByCode(code)
-			.orElseThrow(() -> new TradeValidationException("找不到這個上市股票代號：" + code));
+			.orElseThrow(() -> new TradeValidationException("找不到這個上市或上櫃股票代號：" + code));
 	}
 
 	private CashAccount findMyAccount(Long accountId) {

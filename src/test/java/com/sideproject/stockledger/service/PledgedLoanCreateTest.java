@@ -173,7 +173,7 @@ class PledgedLoanCreateTest {
 	@Test
 	void rowChecksUseLoanMessages() {
 		assertThatThrownBy(() -> loans.validate(pledgeForm(List.of(line("9999", 3000L, "75.15")))))
-			.isInstanceOf(LoanValidationException.class).hasMessage("找不到這個上市股票代號：9999");
+			.isInstanceOf(LoanValidationException.class).hasMessage("找不到這個上市或上櫃股票代號：9999");
 		assertThatThrownBy(() -> loans.validate(pledgeForm(List.of(line("00646", 0L, "75.15")))))
 			.isInstanceOf(LoanValidationException.class).hasMessage("請輸入股數（正整數）");
 		assertThatThrownBy(() -> loans.validate(pledgeForm(List.of(line("00646", 3000L, null)))))

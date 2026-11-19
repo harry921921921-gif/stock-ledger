@@ -178,7 +178,7 @@ class FundingControllerTest {
 			.andExpect(flash().attribute("message", "已更新「玉山質押」的維持率提醒線與追繳線"));
 		mvc.perform(post("/funding/{id}/collateral", loan).with(csrf()).param("stockCode", "9999")
 				.param("shares", "1000"))
-			.andExpect(flash().attribute("message", "找不到這個上市股票代號：9999"));
+			.andExpect(flash().attribute("message", "找不到這個上市或上櫃股票代號：9999"));
 
 		mvc.perform(get("/funding")).andExpect(content().string(containsString("160% ／ 140%")));
 	}

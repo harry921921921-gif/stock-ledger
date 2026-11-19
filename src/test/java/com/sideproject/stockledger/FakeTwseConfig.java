@@ -52,6 +52,38 @@ public class FakeTwseConfig {
 			return dividends;
 		}
 
+		// 櫃買中心（DR-049）：和證交所分開設定，測試一邊失敗不影響另一邊
+		public String tpexDaily = "[]";
+		public String tpexDividends = "[]";
+		public RuntimeException tpexFailure;
+		public String tpexMonthly = "{}";
+		public int tpexMonthlyCalls;
+
+		@Override
+		public String tpexMonthlyQuotesJson(String code, YearMonth month) {
+			tpexMonthlyCalls++;
+			if (tpexFailure != null) {
+				throw tpexFailure;
+			}
+			return tpexMonthly;
+		}
+
+		@Override
+		public String tpexDailyQuotesJson() {
+			if (tpexFailure != null) {
+				throw tpexFailure;
+			}
+			return tpexDaily;
+		}
+
+		@Override
+		public String tpexDividendNoticesJson() {
+			if (tpexFailure != null) {
+				throw tpexFailure;
+			}
+			return tpexDividends;
+		}
+
 	}
 
 }

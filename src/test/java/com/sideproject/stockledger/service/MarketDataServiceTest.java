@@ -48,6 +48,11 @@ class MarketDataServiceTest {
 		twse.daily = TwseParserTest.DAILY;
 		twse.dividends = TwseParserTest.DIVIDENDS;
 		twse.failure = null;
+		twse.tpexDaily = "[]";
+		twse.tpexDividends = "[]";
+		twse.tpexFailure = null;
+		twse.tpexMonthly = "{}";
+		twse.tpexMonthlyCalls = 0;
 	}
 
 	@Test
@@ -194,6 +199,90 @@ class MarketDataServiceTest {
 		assertThat(jdbc.queryForObject("SELECT cash_per_share FROM dividend d JOIN stock s ON s.id = d.stock_id "
 				+ "WHERE s.code = '0056'", java.math.BigDecimal.class)).isEqualByComparingTo("1.72");
 		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM dividend", Integer.class)).isEqualTo(2);
+	}
+
+	// ---------- 上櫃（DR-049） ----------
+
+	/** 櫃買中心收盤價：新股票記成上櫃（TPEX）、寫收盤價、另外一筆 TPEX_PRICES 紀錄；沒成交的不寫價格。 */
+	@Test
+	void refreshTpexPricesCreatesOtcStocks() {
+		twse.tpexDaily = TwseParserTest.TPEX_DAILY;
+
+		int written = service.refreshTpexPrices();
+
+		assertThat(written).isEqualTo(3);
+		assertThat(jdbc.queryForList("SELECT CONCAT(code, ':', kind, ':', market) FROM stock ORDER BY code", String.class))
+			.containsExactly("00411A:ETF:TPEX", "009815:ETF:TPEX", "6488:STOCK:TPEX", "6547:STOCK:TPEX");
+		assertThat(jdbc.queryForObject("SELECT close_price FROM stock_price p JOIN stock s ON s.id = p.stock_id "
+				+ "WHERE s.code = '009815'", java.math.BigDecimal.class)).isEqualByComparingTo("11.02");
+		assertThat(jdbc.queryForMap("SELECT kind, row_count, result FROM price_update_log"))
+			.containsEntry("kind", "TPEX_PRICES")
+			.containsEntry("row_count", 3)
+			.containsEntry("result", "成功");
+	}
+
+	/** 上市清單已經有的代號（理論上不會重複）：不改市場、不覆蓋名稱，照樣寫收盤價。 */
+	@Test
+	void tpexDoesNotTakeOverTwseCode() {
+		service.refreshPrices();
+		twse.tpexDaily = """
+				[{"Date":"1151021","SecuritiesCompanyCode":"0056","CompanyName":"假的","Close":"40.00"}]
+				""";
+
+		service.refreshTpexPrices();
+
+		assertThat(jdbc.queryForObject("SELECT CONCAT(name, ':', market) FROM stock WHERE code = '0056'", String.class))
+			.isEqualTo("元大高股息:TWSE");
+	}
+
+	/** 「股價更新至」：上市、上櫃日期不同時顯示比較舊的那一天（spec 7.1-6）；只有一邊有資料就用那一邊。 */
+	@Test
+	void latestPriceDateIsOlderOfTwoMarkets() {
+		service.refreshPrices(); // 上市 2026-10-21
+		assertThat(service.latestPriceDate()).contains(LocalDate.of(2026, 10, 21));
+
+		twse.tpexDaily = TwseParserTest.TPEX_DAILY.replace("1151119", "1151020");
+		service.refreshTpexPrices();
+
+		assertThat(service.latestPriceDate()).contains(LocalDate.of(2026, 10, 20));
+	}
+
+	/** 櫃買除權息：和上市同一張表；抓不到只記 TPEX_DIVIDENDS 失敗紀錄，不影響上市。 */
+	@Test
+	void tpexDividendsAndFailureIsolated() {
+		twse.tpexDaily = TwseParserTest.TPEX_DAILY;
+		service.refreshTpexPrices();
+		twse.tpexDividends = TwseParserTest.TPEX_DIVIDENDS;
+
+		assertThat(service.refreshTpexDividends()).isEqualTo(2);
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM dividend d JOIN stock s ON s.id = d.stock_id "
+				+ "WHERE s.code = '009815'", Integer.class)).isEqualTo(1);
+		assertThat(jdbc.queryForObject("SELECT market FROM stock WHERE code = '3680'", String.class)).isEqualTo("TPEX");
+
+		twse.tpexFailure = new IllegalStateException("櫃買連不上");
+		assertThat(service.refreshTpexPrices()).isZero();
+		assertThat(service.refreshPrices()).isEqualTo(2);
+		assertThat(jdbc.queryForList("SELECT CONCAT(kind, ':', LEFT(result, 2)) FROM price_update_log ORDER BY id",
+				String.class)).endsWith("TPEX_PRICES:失敗", "PRICES:成功");
+	}
+
+	/** 上櫃股票的歷史收盤價向櫃買中心「個股日成交資訊」抓（格式照 2026-11-19 實際回應），不問證交所。 */
+	@Test
+	void closeOnOtcUsesTpexHistory() {
+		twse.tpexDaily = TwseParserTest.TPEX_DAILY;
+		service.refreshTpexPrices();
+		twse.monthlyCalls = 0;
+		twse.tpexMonthly = """
+				{"tables":[{"title":"個股日成交資訊","data":[["115/10/01","3,156","38,125","11.97","12.15","11.97","12.15","0.22","1,035"],["115/10/02","1,296","15,637","12.15","12.15","12.03","12.07","-0.08","632"]],"totalCount":2}],"stat":"ok"}
+				""";
+
+		assertThat(service.closeOn("009815", LocalDate.of(2026, 10, 2))).hasValueSatisfying(
+				v -> assertThat(v).isEqualByComparingTo("12.07"));
+		assertThat(twse.tpexMonthlyCalls).isEqualTo(1);
+		assertThat(twse.monthlyCalls).isZero();
+		assertThat(service.closeOn("009815", LocalDate.of(2026, 10, 1))).hasValueSatisfying(
+				v -> assertThat(v).isEqualByComparingTo("12.15"));
+		assertThat(twse.tpexMonthlyCalls).isEqualTo(1);
 	}
 
 }

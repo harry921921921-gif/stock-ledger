@@ -62,6 +62,7 @@ import com.sideproject.stockledger.entity.RateKind;
 import com.sideproject.stockledger.entity.RateSetting;
 import com.sideproject.stockledger.entity.RepaymentMethod;
 import com.sideproject.stockledger.entity.Stock;
+import com.sideproject.stockledger.entity.StockMarket;
 import com.sideproject.stockledger.entity.Trade;
 import com.sideproject.stockledger.entity.TradeType;
 import com.sideproject.stockledger.repository.CashAccountRepository;
@@ -272,6 +273,11 @@ public class LoanService {
 
 	static final String NO_CLOSE_NOTE = "那天沒有收盤價（休市或還沒有資料），請自己填";
 
+	/** 收盤價從哪裡來：上櫃是櫃買中心，其他是證交所（DR-049）。 */
+	private String priceSource(String code) {
+		return stocks.findByCode(code).map(s -> s.getMarket() == StockMarket.TPEX).orElse(false) ? "櫃買中心" : "證交所";
+	}
+
 	private static List<NewPledgeLine> filledPledges(LoanForm form) {
 		return form.newPledges().stream().filter(Objects::nonNull).filter(NewPledgeLine::filled).toList();
 	}
@@ -289,7 +295,7 @@ public class LoanService {
 				throw new LoanValidationException("請輸入股票代號");
 			}
 			stocks.findByCode(line.stockCode())
-				.orElseThrow(() -> new LoanValidationException("找不到這個上市股票代號：" + line.stockCode()));
+				.orElseThrow(() -> new LoanValidationException("找不到這個上市或上櫃股票代號：" + line.stockCode()));
 			if (line.shares() == null || line.shares() <= 0 || line.shares() > MAX_PLEDGE_SHARES) {
 				throw new LoanValidationException("請輸入股數（正整數）");
 			}
@@ -332,7 +338,7 @@ public class LoanService {
 				.map(p -> p.stripTrailingZeros().scale() < 0 ? p.setScale(0, RoundingMode.UNNECESSARY)
 						: p.stripTrailingZeros());
 			result.add(new NewPledgeLine(line.stockCode(), line.shares(), line.date(), close.orElse(null),
-					close.isPresent() ? "證交所 " + line.date() + " 收盤價" : NO_CLOSE_NOTE));
+					close.isPresent() ? priceSource(line.stockCode()) + " " + line.date() + " 收盤價" : NO_CLOSE_NOTE));
 		}
 		return result;
 	}
@@ -1066,7 +1072,7 @@ public class LoanService {
 			throw new LoanValidationException("請輸入股票代號");
 		}
 		Stock stock = stocks.findByCode(stockCode.strip())
-			.orElseThrow(() -> new LoanValidationException("找不到這個上市股票代號：" + stockCode.strip()));
+			.orElseThrow(() -> new LoanValidationException("找不到這個上市或上櫃股票代號：" + stockCode.strip()));
 		if (shares == null || shares < 0) {
 			throw new LoanValidationException("請輸入擔保股數（0 表示拿掉）");
 		}

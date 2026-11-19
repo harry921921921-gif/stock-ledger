@@ -91,4 +91,50 @@ class TwseParserTest {
 			.isInstanceOf(IllegalArgumentException.class);
 	}
 
+
+	// ---------- 上櫃（櫃買中心 OpenAPI，DR-049） ----------
+
+	/** tpex_mainboard_daily_close_quotes（欄位照 2026-11-19 實際回應）：009815、00411A、一般股票 6488；權證 70 開頭、5 碼數字不收。 */
+	static final String TPEX_DAILY = """
+			[
+			{"Date":"1151119","SecuritiesCompanyCode":"009815","CompanyName":"大華美國MAG7+","Close":"11.02","Change":"+0.05"},
+			{"Date":"1151119","SecuritiesCompanyCode":"00411A","CompanyName":"主動統一前沿科技","Close":"8.63"},
+			{"Date":"1151119","SecuritiesCompanyCode":"6488","CompanyName":"環球晶","Close":"1,050.00"},
+			{"Date":"1151119","SecuritiesCompanyCode":"6547","CompanyName":"高端疫苗","Close":"----"},
+			{"Date":"1151119","SecuritiesCompanyCode":"700123","CompanyName":"某權證","Close":"1.20"},
+			{"Date":"1151119","SecuritiesCompanyCode":"65471","CompanyName":"某可轉債","Close":"101.00"}
+			]
+			""";
+
+	/** tpex_exright_prepost（欄位照 2026-11-19 實際回應）。 */
+	static final String TPEX_DIVIDENDS = """
+			[
+			{"ExRrightsExDividendDate":"1151112","SecuritiesCompanyCode":"3680","CompanyName":"家登","ExRrightsExDividend":"除息","StockDividendRatio":"0.00000000","CashDividend":"9.91474560"},
+			{"ExRrightsExDividendDate":"1151215","SecuritiesCompanyCode":"009815","CompanyName":"大華美國MAG7+","ExRrightsExDividend":"除息","StockDividendRatio":"","CashDividend":""},
+			{"ExRrightsExDividendDate":"1151201","SecuritiesCompanyCode":"700123","CompanyName":"某權證","CashDividend":"1.0"}
+			]
+			""";
+
+	@Test
+	void tpexDailyQuotesKeepOnlyStocksAndEtfs() {
+		List<TwseParser.DailyQuote> quotes = TwseParser.parseTpexDailyQuotes(TPEX_DAILY);
+
+		assertThat(quotes).extracting(TwseParser.DailyQuote::code).containsExactly("009815", "00411A", "6488", "6547");
+		assertThat(quotes.get(0).date()).isEqualTo(LocalDate.of(2026, 11, 19));
+		assertThat(quotes.get(0).name()).isEqualTo("大華美國MAG7+");
+		assertThat(quotes.get(0).close()).isEqualByComparingTo("11.02");
+		assertThat(quotes.get(2).close()).isEqualByComparingTo("1050");
+		assertThat(quotes.get(3).close()).isNull();
+	}
+
+	@Test
+	void tpexDividendNotices() {
+		List<TwseParser.DividendNotice> notices = TwseParser.parseTpexDividendNotices(TPEX_DIVIDENDS);
+
+		assertThat(notices).extracting(TwseParser.DividendNotice::code).containsExactly("3680", "009815");
+		assertThat(notices.get(0).exDate()).isEqualTo(LocalDate.of(2026, 11, 12));
+		assertThat(notices.get(0).cashPerShare()).isEqualByComparingTo("9.9147456");
+		assertThat(notices.get(1).cashPerShare()).isNull();
+	}
+
 }

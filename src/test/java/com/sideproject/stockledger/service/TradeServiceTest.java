@@ -210,7 +210,7 @@ class TradeServiceTest {
 	@Test
 	void unknownStockRejected() {
 		assertThatThrownBy(() -> service.create(new TradeForm(TradeType.BUY, today, "9999", settlement, 1000L,
-				BigDecimal.TEN, null, null, null, List.of()))).hasMessage("找不到這個上市股票代號：9999");
+				BigDecimal.TEN, null, null, null, List.of()))).hasMessage("找不到這個上市或上櫃股票代號：9999");
 	}
 
 	/** 資金來源：借款出的錢不能超過它的尚未投入；加總不能超過總成本（spec 4.1-2）。 */
@@ -372,6 +372,23 @@ class TradeServiceTest {
 			users.save(AppUser.create(username, encoder.encode("password123"), username, Role.USER,
 					LocalDateTime.now(clock)));
 		}
+	}
+
+
+	/** 上櫃股票（DR-049）：可以記期初持股；股票頁持股名稱旁標「上櫃」，上市不標。 */
+	@Test
+	void otcStockCanBeRecordedAndIsTagged() {
+		jdbc.update("INSERT INTO stock (code, name, kind, market, updated_at) VALUES ('009815', '大華美國MAG7+', 'ETF', "
+				+ "'TPEX', NOW())");
+		LocalDate day = LocalDate.now(clock).minusDays(3);
+		service.create(new TradeForm(TradeType.OPENING, day, "009815", null, 10000L, new BigDecimal("10.05"), null, null,
+				null, List.of()));
+		service.create(new TradeForm(TradeType.OPENING, day, "0056", null, 1000L, new BigDecimal("35"), null, null,
+				null, List.of()));
+
+		assertThat(service.view().holdings())
+			.extracting(h -> h.code() + ":" + h.marketTag())
+			.containsExactlyInAnyOrder("009815:上櫃", "0056:null");
 	}
 
 }

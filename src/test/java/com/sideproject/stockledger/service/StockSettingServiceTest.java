@@ -86,7 +86,7 @@ class StockSettingServiceTest {
 	void rules() {
 		loginAs("ss-admin");
 		assertThatThrownBy(() -> service.setDividendsPerYear("0056", 13)).hasMessage("年配息次數要在 1～12 之間");
-		assertThatThrownBy(() -> service.setDividendsPerYear("9999", 4)).hasMessage("找不到這個上市股票代號：9999");
+		assertThatThrownBy(() -> service.setDividendsPerYear("9999", 4)).hasMessage("找不到這個上市或上櫃股票代號：9999");
 
 		loginAs("ss-user");
 		assertThatThrownBy(() -> service.setDividendsPerYear("0056", 4)).isInstanceOf(AccessDeniedException.class);

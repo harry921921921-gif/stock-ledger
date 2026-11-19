@@ -85,6 +85,76 @@ final class TwseParser {
 		return result;
 	}
 
+	/**
+	 * 櫃買中心 tpex_mainboard_daily_close_quotes（DR-049）：只收一般股票與 ETF（代號 4 碼數字或 00 開頭），
+	 * 權證、可轉債等其他商品略過；收盤價不是數字（沒成交，例如「----」）時 close 為 null。
+	 */
+	static List<DailyQuote> parseTpexDailyQuotes(String json) {
+		List<DailyQuote> result = new ArrayList<>();
+		for (JsonNode row : rows(json)) {
+			String code = text(row, "SecuritiesCompanyCode");
+			if (supportedTpexCode(code)) {
+				result.add(new DailyQuote(code, text(row, "CompanyName"), rocDate(text(row, "Date")),
+						number(text(row, "Close"))));
+			}
+		}
+		return result;
+	}
+
+	/**
+	 * 櫃買中心「個股日成交資訊」（DR-049）：tables[0].data 每列第 7 欄是收盤價（和證交所 STOCK_DAY 一樣），
+	 * 不是數字或日期壞掉的列略過；沒有資料回空。
+	 */
+	static List<DailyQuote> parseTpexMonthlyQuotes(String code, String json) {
+		JsonNode root;
+		try {
+			root = JSON.readTree(json);
+		}
+		catch (JacksonException ex) {
+			throw new IllegalArgumentException("回應不是 JSON", ex);
+		}
+		List<DailyQuote> result = new ArrayList<>();
+		JsonNode tables = root == null ? null : root.get("tables");
+		if (tables == null || !tables.isArray() || tables.isEmpty() || tables.get(0).get("data") == null
+				|| !tables.get(0).get("data").isArray()) {
+			return result;
+		}
+		for (JsonNode row : tables.get(0).get("data")) {
+			if (!row.isArray() || row.size() < 7) {
+				continue;
+			}
+			BigDecimal close = number(row.get(6).asString());
+			if (close == null) {
+				continue;
+			}
+			try {
+				result.add(new DailyQuote(code, null, rocDate(row.get(0).asString().replace("/", "")), close));
+			}
+			catch (IllegalArgumentException ex) {
+				// 日期壞掉的那一列略過
+			}
+		}
+		return result;
+	}
+
+	/** 櫃買中心 tpex_exright_prepost（DR-049）：代號規則同上。 */
+	static List<DividendNotice> parseTpexDividendNotices(String json) {
+		List<DividendNotice> result = new ArrayList<>();
+		for (JsonNode row : rows(json)) {
+			String code = text(row, "SecuritiesCompanyCode");
+			if (supportedTpexCode(code)) {
+				result.add(new DividendNotice(code, text(row, "CompanyName"), rocDate(text(row, "ExRrightsExDividendDate")),
+						number(text(row, "CashDividend")), number(text(row, "StockDividendRatio"))));
+			}
+		}
+		return result;
+	}
+
+	/** 上櫃只支援一般股票、ETF、債券 ETF（DR-049）：代號 4 碼數字，或 00 開頭（例如 009815、00411A）。 */
+	static boolean supportedTpexCode(String code) {
+		return code != null && (code.matches("\\d{4}") || code.startsWith("00"));
+	}
+
 	/** 民國年日期（yyyMMdd 或 yyMMdd）。 */
 	static LocalDate rocDate(String value) {
 		if (value == null || !value.matches("\\d{6,7}")) {

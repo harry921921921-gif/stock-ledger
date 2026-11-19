@@ -18,6 +18,9 @@ public class PriceUpdateLog {
 	public static final String PRICES = "PRICES";
 	public static final String DIVIDENDS = "DIVIDENDS";
 	public static final String HISTORY = "HISTORY";
+	/** 櫃買中心收盤價與除權息（DR-049）。 */
+	public static final String TPEX_PRICES = "TPEX_PRICES";
+	public static final String TPEX_DIVIDENDS = "TPEX_DIVIDENDS";
 
 	@Id
 	@GeneratedValue(strategy = GenerationType.IDENTITY)

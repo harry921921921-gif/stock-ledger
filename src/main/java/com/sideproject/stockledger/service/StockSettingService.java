@@ -31,7 +31,7 @@ public class StockSettingService {
 	public Stock setDividendsPerYear(String code, Integer times) {
 		String clean = code == null ? "" : code.strip().toUpperCase();
 		Stock stock = stocks.findByCode(clean)
-			.orElseThrow(() -> new TradeValidationException("找不到這個上市股票代號：" + clean));
+			.orElseThrow(() -> new TradeValidationException("找不到這個上市或上櫃股票代號：" + clean));
 		if (times != null && (times < 1 || times > 12)) {
 			throw new TradeValidationException("年配息次數要在 1～12 之間");
 		}

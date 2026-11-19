@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Supplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -26,6 +27,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import com.sideproject.stockledger.entity.Dividend;
 import com.sideproject.stockledger.entity.PriceUpdateLog;
 import com.sideproject.stockledger.entity.Stock;
+import com.sideproject.stockledger.entity.StockMarket;
 import com.sideproject.stockledger.entity.StockPrice;
 import com.sideproject.stockledger.repository.DividendRepository;
 import com.sideproject.stockledger.repository.PriceUpdateLogRepository;
@@ -85,25 +87,45 @@ public class MarketDataService {
 		}
 	}
 
+	/** 證交所和櫃買中心依序抓；各自寫紀錄，一邊失敗不影響另一邊（DR-049）。 */
 	public void refreshAll() {
 		refreshPrices();
 		refreshDividends();
+		refreshTpexPrices();
+		refreshTpexDividends();
 	}
 
-	/** 股票清單與收盤價：新股票新增、改名更新；同一檔同一天已經有收盤價就不寫。回傳新寫入的收盤價筆數。 */
+	/** 上市股票清單與收盤價：新股票新增、改名更新；同一檔同一天已經有收盤價就不寫。回傳新寫入的收盤價筆數。 */
 	public int refreshPrices() {
+		return refreshQuotes(StockMarket.TWSE, PriceUpdateLog.PRICES,
+				() -> TwseParser.parseDailyQuotes(twse.dailyQuotesJson()));
+	}
+
+	/** 上櫃股票清單與收盤價（櫃買中心，DR-049）：規則同 {@link #refreshPrices()}，紀錄種類 TPEX_PRICES。 */
+	public int refreshTpexPrices() {
+		return refreshQuotes(StockMarket.TPEX, PriceUpdateLog.TPEX_PRICES,
+				() -> TwseParser.parseTpexDailyQuotes(twse.tpexDailyQuotesJson()));
+	}
+
+	/** 上櫃除權除息預告（櫃買中心，DR-049）：規則同 {@link #refreshDividends()}，紀錄種類 TPEX_DIVIDENDS。 */
+	public int refreshTpexDividends() {
+		return refreshNotices(StockMarket.TPEX, PriceUpdateLog.TPEX_DIVIDENDS,
+				() -> TwseParser.parseTpexDividendNotices(twse.tpexDividendNoticesJson()));
+	}
+
+	private int refreshQuotes(StockMarket market, String kind, Supplier<List<TwseParser.DailyQuote>> fetch) {
 		LocalDateTime now = LocalDateTime.now(clock);
 		List<TwseParser.DailyQuote> quotes;
 		try {
-			quotes = TwseParser.parseDailyQuotes(twse.dailyQuotesJson());
+			quotes = fetch.get();
 		}
 		catch (RuntimeException ex) {
-			return fail(PriceUpdateLog.PRICES, now, ex);
+			return fail(kind, now, ex);
 		}
 		// 寫入資料庫也可能失敗（例如資料格式超出欄位），一樣記一筆失敗紀錄，不讓啟動或排程中斷
 		try {
 			Integer written = transaction.execute(status -> {
-				Map<String, Stock> byCode = upsertStocks(quotes, now);
+				Map<String, Stock> byCode = upsertStocks(quotes, market, now);
 				Map<LocalDate, Set<Long>> existing = new HashMap<>();
 				int count = 0;
 				for (TwseParser.DailyQuote q : quotes) {
@@ -119,25 +141,30 @@ public class MarketDataService {
 					}
 				}
 				LocalDate dataDate = quotes.stream().map(TwseParser.DailyQuote::date).max(LocalDate::compareTo).orElse(null);
-				logs.save(PriceUpdateLog.of(now, PriceUpdateLog.PRICES, dataDate, count, OK));
+				logs.save(PriceUpdateLog.of(now, kind, dataDate, count, OK));
 				return count;
 			});
 			return written == null ? 0 : written;
 		}
 		catch (RuntimeException ex) {
-			return fail(PriceUpdateLog.PRICES, now, ex);
+			return fail(kind, now, ex);
 		}
 	}
 
 	/** 除權除息預告：依（股票、除權息日）新增或補上金額。回傳處理的筆數。 */
 	public int refreshDividends() {
+		return refreshNotices(StockMarket.TWSE, PriceUpdateLog.DIVIDENDS,
+				() -> TwseParser.parseDividendNotices(twse.dividendNoticesJson()));
+	}
+
+	private int refreshNotices(StockMarket market, String kind, Supplier<List<TwseParser.DividendNotice>> fetch) {
 		LocalDateTime now = LocalDateTime.now(clock);
 		List<TwseParser.DividendNotice> notices;
 		try {
-			notices = TwseParser.parseDividendNotices(twse.dividendNoticesJson());
+			notices = fetch.get();
 		}
 		catch (RuntimeException ex) {
-			return fail(PriceUpdateLog.DIVIDENDS, now, ex);
+			return fail(kind, now, ex);
 		}
 		// 寫入資料庫也可能失敗（例如資料格式超出欄位），一樣記一筆失敗紀錄，不讓啟動或排程中斷
 		try {
@@ -145,19 +172,20 @@ public class MarketDataService {
 				Map<String, Stock> byCode = new HashMap<>();
 				stocks.findAll().forEach(s -> byCode.put(s.getCode(), s));
 				for (TwseParser.DividendNotice n : notices) {
-					Stock stock = byCode.computeIfAbsent(n.code(), code -> stocks.save(Stock.create(code, n.name(), now)));
+					Stock stock = byCode.computeIfAbsent(n.code(),
+							code -> stocks.save(Stock.create(code, n.name(), market, now)));
 					dividends.findByStockIdAndExDate(stock.getId(), n.exDate())
 						.ifPresentOrElse(d -> d.update(n.cashPerShare(), n.stockRatio(), now),
 								() -> dividends.save(Dividend.of(stock.getId(), n.exDate(), n.cashPerShare(),
 										n.stockRatio(), now)));
 				}
-				logs.save(PriceUpdateLog.of(now, PriceUpdateLog.DIVIDENDS, null, notices.size(), OK));
+				logs.save(PriceUpdateLog.of(now, kind, null, notices.size(), OK));
 				return notices.size();
 			});
 			return written == null ? 0 : written;
 		}
 		catch (RuntimeException ex) {
-			return fail(PriceUpdateLog.DIVIDENDS, now, ex);
+			return fail(kind, now, ex);
 		}
 	}
 
@@ -191,7 +219,10 @@ public class MarketDataService {
 		LocalDateTime now = LocalDateTime.now(clock);
 		List<TwseParser.DailyQuote> quotes;
 		try {
-			quotes = TwseParser.parseMonthlyQuotes(stockCode, twse.monthlyQuotesJson(stockCode, YearMonth.from(date)));
+			// 上櫃股票向櫃買中心抓（DR-049），上市向證交所 STOCK_DAY（DR-052）
+			quotes = stock.get().getMarket() == StockMarket.TPEX
+					? TwseParser.parseTpexMonthlyQuotes(stockCode, twse.tpexMonthlyQuotesJson(stockCode, YearMonth.from(date)))
+					: TwseParser.parseMonthlyQuotes(stockCode, twse.monthlyQuotesJson(stockCode, YearMonth.from(date)));
 		}
 		catch (RuntimeException ex) {
 			historyLog(now, date, 0, ex);
@@ -224,7 +255,7 @@ public class MarketDataService {
 	}
 
 	private void historyLog(LocalDateTime now, LocalDate date, int count, RuntimeException ex) {
-		log.warn("證交所歷史收盤價抓取失敗：{}", date, ex);
+		log.warn("歷史收盤價抓取失敗：{}", date, ex);
 		String reason = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
 		try {
 			newTransaction.executeWithoutResult(
@@ -241,13 +272,19 @@ public class MarketDataService {
 		return prices.findLatestTradeDate();
 	}
 
-	private Map<String, Stock> upsertStocks(List<TwseParser.DailyQuote> quotes, LocalDateTime now) {
+	/**
+	 * 新股票照來源市場建立；已經有的照樣改名。代號已經是另一個市場的（理論上不會發生）：不改市場、不改名，記一筆警告（DR-049）。
+	 */
+	private Map<String, Stock> upsertStocks(List<TwseParser.DailyQuote> quotes, StockMarket market, LocalDateTime now) {
 		Map<String, Stock> byCode = new HashMap<>();
 		stocks.findAll().forEach(s -> byCode.put(s.getCode(), s));
 		for (TwseParser.DailyQuote q : quotes) {
 			Stock existing = byCode.get(q.code());
 			if (existing == null) {
-				byCode.put(q.code(), stocks.save(Stock.create(q.code(), q.name(), now)));
+				byCode.put(q.code(), stocks.save(Stock.create(q.code(), q.name(), market, now)));
+			}
+			else if (existing.getMarket() != market) {
+				log.warn("代號 {} 已經是{}股票，{}資料裡又出現，不覆蓋", q.code(), existing.getMarket().label(), market.label());
 			}
 			else {
 				existing.rename(q.name(), now);
@@ -257,7 +294,7 @@ public class MarketDataService {
 	}
 
 	private int fail(String kind, LocalDateTime now, RuntimeException ex) {
-		log.warn("證交所 {} 抓取失敗，下次排程再試", kind, ex);
+		log.warn("股價資料 {} 抓取失敗，下次排程再試", kind, ex);
 		transaction.executeWithoutResult(
 				status -> logs.save(PriceUpdateLog.of(now, kind, null, 0, "失敗：" + ex.getMessage())));
 		return 0;

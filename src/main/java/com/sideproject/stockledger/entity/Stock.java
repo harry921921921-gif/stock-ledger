@@ -11,7 +11,7 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
-/** 上市股票清單（共用資料，spec 6 Stock）：來自證交所 STOCK_DAY_ALL；年配息次數由使用者手動填。 */
+/** 上市與上櫃股票清單（共用資料，spec 6 Stock）：來自證交所 STOCK_DAY_ALL 與櫃買中心收盤行情（DR-049）；年配息次數由使用者手動填。 */
 @Entity
 @Table(name = "stock")
 public class Stock {
@@ -30,6 +30,10 @@ public class Stock {
 	@Column(nullable = false, length = 10)
 	private StockKind kind;
 
+	@Enumerated(EnumType.STRING)
+	@Column(nullable = false, length = 10, updatable = false)
+	private StockMarket market;
+
 	@Column(name = "dividends_per_year")
 	private Integer dividendsPerYear;
 
@@ -41,7 +45,13 @@ public class Stock {
 	}
 
 	public static Stock create(String code, String name, LocalDateTime now) {
+		return create(code, name, StockMarket.TWSE, now);
+	}
+
+	/** 上櫃股票用 TPEX（DR-049）；市場建立後不改。 */
+	public static Stock create(String code, String name, StockMarket market, LocalDateTime now) {
 		Stock s = new Stock();
+		s.market = market;
 		s.code = code;
 		s.name = name;
 		s.kind = StockKind.fromCode(code);
@@ -76,6 +86,10 @@ public class Stock {
 
 	public StockKind getKind() {
 		return kind;
+	}
+
+	public StockMarket getMarket() {
+		return market;
 	}
 
 	public Integer getDividendsPerYear() {

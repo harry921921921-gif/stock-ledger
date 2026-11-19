@@ -165,7 +165,7 @@ class StockControllerTest {
 				.param("type", "BUY").param("date", today.toString()).param("stockCode", "9999")
 				.param("shares", "1000").param("price", "10").param("accountId", settlement.toString()))
 			.andExpect(status().isOk())
-			.andExpect(content().string(containsString("找不到這個上市股票代號：9999")));
+			.andExpect(content().string(containsString("找不到這個上市或上櫃股票代號：9999")));
 		mvc.perform(post("/stocks/trades/new").session(session).with(csrf()).param("formToken", token)
 				.param("type", "BUY").param("date", today.toString()).param("stockCode", "0056")
 				.param("shares", "1000").param("price", "10").param("accountId", settlement.toString()))

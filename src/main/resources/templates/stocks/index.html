@@ -16,8 +16,8 @@
 			<div>
 				<h1>股票</h1>
 				<p class="muted">
-					<span th:if="${v.priceDate() != null}" th:text="|股價更新至 ${v.priceDate()}（證交所收盤價，每個交易日 18:30、21:30 自動更新）|">股價更新至 2026-10-22</span>
-					<span th:if="${v.priceDate() == null}">還沒有股價：系統啟動時和每個交易日 18:30、21:30 會向證交所抓收盤價。</span>
+					<span th:if="${v.priceDate() != null}" th:text="|股價更新至 ${v.priceDate()}（證交所、櫃買中心收盤價，每個交易日 18:30、21:30 自動更新）|">股價更新至 2026-10-22</span>
+					<span th:if="${v.priceDate() == null}">還沒有股價：系統啟動時和每個交易日 18:30、21:30 會向證交所與櫃買中心抓收盤價。</span>
 				</p>
 			</div>
 			<div class="header-actions">
@@ -31,7 +31,7 @@
 		<th:block th:replace="~{fragments/notices :: notices(${v.notices()})}"></th:block>
 
 		<p class="alert alert-info" th:if="${message}" th:text="${message}">已新增</p>
-		<p class="alert alert-warning" th:if="${v.stockListEmpty()}">上市股票清單還沒抓到（可能是網路問題），暫時不能輸入股票代號；系統會在下一次排程重試。</p>
+		<p class="alert alert-warning" th:if="${v.stockListEmpty()}">上市、上櫃股票清單還沒抓到（可能是網路問題），暫時不能輸入股票代號；系統會在下一次排程重試。</p>
 
 		<section class="stat-grid" aria-label="關鍵數字">
 			<div class="stat-card">
@@ -83,6 +83,7 @@
 					<tbody>
 					<tr th:each="h : ${v.holdings()}">
 						<td><span th:text="|${h.code()} ${h.name()}|">0056 元大高股息</span>
+							<span class="badge" th:if="${h.marketTag() != null}" th:text="${h.marketTag()}">上櫃</span>
 							<span class="badge" th:if="${h.pledgedShares() > 0}" th:text="|質押中 ${#numbers.formatInteger(h.pledgedShares(), 1, 'COMMA')} 股|">質押中 1,000 股</span></td>
 						<td class="num" th:text="${#numbers.formatInteger(h.shares(), 1, 'COMMA')}">1,000</td>
 						<td class="num" th:text="${#numbers.formatDecimal(h.averageCost(), 1, 'COMMA', 2, 'POINT')}">50.02</td>
