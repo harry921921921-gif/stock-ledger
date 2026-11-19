@@ -49,5 +49,26 @@ services:
     ports:
       - "127.0.0.1:8080:8080"
 
+  # 每日資料庫備份（spec 7.2、DR-060）：和資料庫同一個 mysql:8.4 映像檔，不另裝套件；備份檔放在 BACKUP_DIR（預設 ./backups，
+  # 已列在 .gitignore）。要放雲端硬碟就在 .env 設 BACKUP_DIR 成雲端硬碟同步的資料夾。還原步驟見 docs/backup.md。
+  backup:
+    image: mysql:8.4
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      MYSQL_PWD: ${DB_ROOT_PASSWORD}
+      DB_HOST: db
+      DB_NAME: stock_manager
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-30}
+      BACKUP_HOUR: ${BACKUP_HOUR:-3}
+      TZ: Asia/Taipei
+    volumes:
+      - ${BACKUP_DIR:-./backups}:/backups
+      - ./docker/backup.sh:/backup.sh:ro
+    # 在 Windows 編輯過的腳本可能是 CRLF 換行，先轉成 LF 再執行
+    entrypoint: ["sh", "-c", "tr -d '\r' < /backup.sh > /tmp/backup.sh && exec sh /tmp/backup.sh"]
+
 volumes:
   db-data:
