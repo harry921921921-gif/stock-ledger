@@ -158,10 +158,10 @@ class UserAdminServiceTest {
 			.hasMessageContaining("帳號不能有空白");
 	}
 
-	/** "İ" 轉小寫會變成 2 個字元：26 個字轉完是 52 個字，超過資料庫 50 字（審核 M3）。 */
+	/** Service 自己也擋超過 50 個字的帳號（不轉小寫以後，"İ" 不會再變長，DR-062）。 */
 	@Test
-	void usernameTooLongAfterNormalizationRejected() {
-		assertThatThrownBy(() -> service.create(new NewUserForm("İ".repeat(26), "名稱", PASSWORD, Role.USER)))
+	void usernameTooLongRejected() {
+		assertThatThrownBy(() -> service.create(new NewUserForm("İ".repeat(51), "名稱", PASSWORD, Role.USER)))
 			.isInstanceOf(IllegalArgumentException.class)
 			.hasMessageContaining("帳號最多 50 個字");
 	}

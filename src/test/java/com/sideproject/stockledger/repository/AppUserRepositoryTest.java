@@ -35,14 +35,17 @@ class AppUserRepositoryTest {
 
 	@Test
 	void usernameIsNormalized() {
-		assertThat(AppUser.normalizeUsername("  Alice ")).isEqualTo("alice");
+		// 只去掉前後空白（含全形空白），大小寫保留（DR-062）
+		assertThat(AppUser.normalizeUsername("　 Alice ")).isEqualTo("Alice");
 	}
 
 	@Test
 	void createStoresNormalizedUsername() {
 		AppUser saved = repo.saveAndFlush(AppUser.create(" Alice ", "h", "Alice", Role.USER, NOW));
 
-		assertThat(repo.findByUsername("alice")).get().extracting(AppUser::getId).isEqualTo(saved.getId());
+		assertThat(repo.findByUsername("Alice")).get().extracting(AppUser::getId).isEqualTo(saved.getId());
+		assertThat(repo.findByUsername("alice")).isEmpty();
+		assertThat(repo.existsByUsernameIgnoreCase("ALICE")).isTrue();
 	}
 
 	@Test

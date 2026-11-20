@@ -94,9 +94,13 @@ class LoginTest {
 	}
 
 	@Test
-	void loginIsCaseAndSpaceInsensitive() throws Exception {
-		mvc.perform(formLogin("/login").user(" Alice ").password(PASSWORD))
+	void loginIgnoresSpacesButNotCase() throws Exception {
+		mvc.perform(formLogin("/login").user(" alice ").password(PASSWORD))
 			.andExpect(authenticated().withUsername("alice"));
+		// 帳號大小寫要完全一樣（DR-062）
+		mvc.perform(formLogin("/login").user("Alice").password(PASSWORD))
+			.andExpect(unauthenticated())
+			.andExpect(redirectedUrl("/login?error"));
 	}
 
 	@Test

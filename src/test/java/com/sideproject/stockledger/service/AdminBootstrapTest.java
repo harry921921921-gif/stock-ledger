@@ -42,7 +42,7 @@ class AdminBootstrapTest {
 	void createsAdminWhenNoUsers() throws Exception {
 		bootstrap("Admin", "secret-password").run(new DefaultApplicationArguments());
 
-		AppUser admin = users.findByUsername("admin").orElseThrow();
+		AppUser admin = users.findByUsername("Admin").orElseThrow();
 		assertThat(admin.getRole()).isEqualTo(Role.ADMIN);
 		assertThat(admin.getDisplayName()).isEqualTo("管理者");
 		assertThat(encoder.matches("secret-password", admin.getPasswordHash())).isTrue();

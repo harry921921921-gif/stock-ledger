@@ -1,7 +1,6 @@
 package com.sideproject.stockledger.entity;
 
 import java.time.LocalDateTime;
-import java.util.Locale;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -78,11 +77,12 @@ public class AppUser {
 	}
 
 	/**
-	 * 帳號比對規則：去掉前後空白、轉小寫。建立帳號和登入都要經過這裡，才不會出現 "Alice" 和 "alice" 兩個帳號。
+	 * 帳號比對規則：只去掉前後空白，大小寫要完全一樣（DR-062）。建立帳號和登入都要經過這裡。
+	 * 只差大小寫的帳號（"Alice" 和 "alice"）在建立時擋下，見 UserAdminService.create。
 	 * 用 strip() 不用 trim()：trim() 去不掉注音輸入法常打出的全形空白（U+3000）。
 	 */
 	public static String normalizeUsername(String raw) {
-		return raw == null ? null : raw.strip().toLowerCase(Locale.ROOT);
+		return raw == null ? null : raw.strip();
 	}
 
 	/** 密碼錯第 MAX_FAILED 次就鎖 LOCK_MINUTES 分鐘，次數歸零；解鎖後再錯 MAX_FAILED 次才會再鎖。 */

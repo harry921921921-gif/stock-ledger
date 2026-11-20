@@ -68,7 +68,7 @@ public class UserAdminService {
 		if (username.codePoints().anyMatch(UserAdminService::isSpaceOrInvisible)) {
 			throw new UserValidationException("帳號不能有空白或看不見的字元");
 		}
-		// 用正規化後的長度檢查：少數字元轉小寫會變長（例如 "İ" 變 2 個字元）
+		// 用去掉空白後的字元數（code point）檢查
 		if (username.codePointCount(0, username.length()) > MAX_NAME_LENGTH) {
 			throw new UserValidationException("帳號最多 50 個字");
 		}
@@ -80,7 +80,7 @@ public class UserAdminService {
 			throw new UserValidationException("請選擇角色");
 		}
 		checkPasswordLength(form.password());
-		if (users.existsByUsername(username)) {
+		if (users.existsByUsernameIgnoreCase(username)) {
 			throw new UserValidationException(DUPLICATE_USERNAME);
 		}
 		try {

@@ -13,4 +13,7 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long> {
 
 	boolean existsByUsername(String normalizedUsername);
 
+	/** 建立帳號時用：只差大小寫也算重複，避免 "Alice"、"alice" 兩個帳號（DR-062）。 */
+	boolean existsByUsernameIgnoreCase(String normalizedUsername);
+
 }
