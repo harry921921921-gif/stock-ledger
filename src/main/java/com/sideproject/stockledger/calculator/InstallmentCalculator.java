@@ -15,7 +15,7 @@ import java.util.Optional;
  * 信貸本息平均攤還（spec 4.8、5.3、DR-018、設計文件 4、11-1、11-4）。純 Java、不依賴 Spring。
  * <ul>
  * <li>月付金 ＝ P × r(1+r)^n ÷ ((1+r)^n − 1)，r ＝ 年利率 ÷ 12；四捨五入到元。</li>
- * <li>每期利息 ＝ 期初剩餘本金 × 月利率，無條件進位到元；本金 ＝ 月付金 − 利息；最後一期本金 ＝ 剩餘本金。</li>
+ * <li>每期利息 ＝ 期初剩餘本金 × 月利率，四捨五入到元（DR-061）；本金 ＝ 月付金 − 利息；最後一期本金 ＝ 剩餘本金。</li>
  * <li>月付金平常固定，只在利率變動或提前還本後重算（剩餘本金、剩餘期數、當時利率）。</li>
  * <li>已經記下的期數用實際金額；差額留到最後一期。</li>
  * </ul>
@@ -86,11 +86,11 @@ public final class InstallmentCalculator {
 	}
 
 	/**
-	 * 一期的利息 ＝ 剩餘本金 × 年利率 ÷ 12，無條件進位到元（DR-009）。先乘後除：先把月利率四捨五入再乘，
-	 * 例如 3.5% ÷ 12 ＝ 0.0029166667，24 萬的利息會變成 700.000008 而多進位 1 元。
+	 * 一期的利息 ＝ 剩餘本金 × 年利率 ÷ 12，四捨五入到元（DR-061：照銀行實際扣款；原本 DR-009 是無條件進位）。
+	 * 先乘後除：先把月利率四捨五入再乘，例如 3.5% ÷ 12 ＝ 0.0029166667，24 萬的利息會變成 700.000008。
 	 */
 	public static BigDecimal monthlyInterest(BigDecimal remaining, BigDecimal annualRate) {
-		return remaining.multiply(annualRate).divide(MONTHS, 0, RoundingMode.UP);
+		return remaining.multiply(annualRate).divide(MONTHS, 0, RoundingMode.HALF_UP);
 	}
 
 	/** 從第一期到還清（或期數用完）的攤還表。全部提前還清時之後沒有期數。 */

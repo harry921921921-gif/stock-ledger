@@ -260,14 +260,27 @@ public class CashMovementService {
 	@Transactional
 	public void followLoan(CashMovement m, LocalDate date, Long accountId, BigDecimal amount, String reason) {
 		requireMine(m);
+		followLoanForPosting(m, date, accountId, amount, reason);
+	}
+
+	/**
+	 * 同 {@link #followLoan}，給沒有登入者的系統排程用（LoanPostingService 啟動時重算，DR-061；DR-036 的例外）：
+	 * 呼叫端已經鎖住借款、只動這筆借款自己的紀錄，修改紀錄記在紀錄自己的 user_id 下。
+	 *
+	 * @return 有沒有改
+	 */
+	@Transactional
+	public boolean followLoanForPosting(CashMovement m, LocalDate date, Long accountId, BigDecimal amount,
+			String reason) {
 		if (m.getMovementDate().equals(date) && Objects.equals(m.getAccountId(), accountId)
 				&& m.getAmount().compareTo(amount) == 0) {
-			return;
+			return false;
 		}
 		Map<String, String> before = snapshot(m);
 		m.change(date, accountId, null, amount, m.getNote());
 		writeEditRevisions(m, before, cleanReason(reason));
 		flush(m);
+		return true;
 	}
 
 	/**
@@ -614,13 +627,14 @@ public class CashMovementService {
 		return values;
 	}
 
+	/** 修改紀錄記在紀錄自己的 user_id 下（使用者操作時已經 requireMine，等於登入者）。 */
 	private void writeEditRevisions(CashMovement m, Map<String, String> before, String reason) {
 		Map<String, String> after = snapshot(m);
 		LocalDateTime now = LocalDateTime.now(clock);
 		before.forEach((field, oldValue) -> {
 			String newValue = after.get(field);
 			if (!Objects.equals(oldValue, newValue)) {
-				revisions.save(CashMovementRevision.of(m.getId(), currentUser.id(), now, CashMovementRevision.EDIT,
+				revisions.save(CashMovementRevision.of(m.getId(), m.getUserId(), now, CashMovementRevision.EDIT,
 						field, oldValue, newValue, reason));
 			}
 		});

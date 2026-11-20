@@ -557,7 +557,7 @@ public class LoanService {
 		List<CashMovement> kept;
 		try {
 			kept = posting.reconcile(loan, today(),
-					new HashSet<>(revisions.findUserEditedMovementIds(userId, EDIT_REASON)));
+					new HashSet<>(revisions.findUserEditedMovementIds(userId, LoanPostingService.SYSTEM_REASONS)));
 		}
 		catch (IllegalArgumentException ex) {
 			// 攤還表算不下去（例如保留的期數之後扣款比利息少）

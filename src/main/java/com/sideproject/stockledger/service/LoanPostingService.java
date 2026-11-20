@@ -33,7 +33,9 @@ import com.sideproject.stockledger.calculator.PrincipalChange;
 import com.sideproject.stockledger.entity.CashMovement;
 import com.sideproject.stockledger.entity.CashMovementType;
 import com.sideproject.stockledger.entity.Loan;
+import com.sideproject.stockledger.entity.RepaymentMethod;
 import com.sideproject.stockledger.repository.CashMovementRepository;
+import com.sideproject.stockledger.repository.CashMovementRevisionRepository;
 import com.sideproject.stockledger.repository.LoanRepository;
 
 /**
@@ -50,19 +52,28 @@ public class LoanPostingService {
 
 	private static final Logger log = LoggerFactory.getLogger(LoanPostingService.class);
 
+	/** 啟動時照目前算法重算時寫的修改原因（DR-061）。 */
+	public static final String RECALC_REASON = "利息算法更新後重算";
+
+	/** 系統重算寫的修改原因：有這些原因的修改紀錄不算使用者手改（DR-051、DR-061）。 */
+	public static final List<String> SYSTEM_REASONS = List.of(LoanService.EDIT_REASON, RECALC_REASON);
+
 	private final LoanRepository loans;
 	private final CashMovementRepository movements;
+	private final CashMovementRevisionRepository revisions;
 	private final LoanFactsReader facts;
 	private final CashMovementService cashMovements;
 	private final TransactionTemplate transaction;
 	private final Clock clock;
 	private final boolean postOnStartup;
 
-	public LoanPostingService(LoanRepository loans, CashMovementRepository movements, LoanFactsReader facts,
-			CashMovementService cashMovements, TransactionTemplate transaction, Clock clock,
+	public LoanPostingService(LoanRepository loans, CashMovementRepository movements,
+			CashMovementRevisionRepository revisions, LoanFactsReader facts, CashMovementService cashMovements,
+			TransactionTemplate transaction, Clock clock,
 			@Value("${app.loan.post-on-startup:true}") boolean postOnStartup) {
 		this.loans = loans;
 		this.movements = movements;
+		this.revisions = revisions;
 		this.facts = facts;
 		this.cashMovements = cashMovements;
 		this.transaction = transaction;
@@ -78,12 +89,67 @@ public class LoanPostingService {
 	private record Key(CashMovementType type, YearMonth period) {
 	}
 
-	/** 啟動時補記；整合測試關掉（app.loan.post-on-startup=false）。 */
+	/** 啟動時先照目前算法重算已記的期數，再補記；整合測試關掉（app.loan.post-on-startup=false）。 */
 	@EventListener(ApplicationReadyEvent.class)
 	public void onStartup() {
 		if (postOnStartup) {
+			recalculateAll();
 			postDue();
 		}
+	}
+
+	/** 所有使用者「每月固定還款」借款的重算（DR-061）。每筆借款各自一個交易；一筆出錯不影響其他。 */
+	public int recalculateAll() {
+		LocalDate today = LocalDate.now(clock);
+		int changed = 0;
+		for (Loan loan : loans.findAllForPosting()) {
+			if (loan.getRepaymentMethod() != RepaymentMethod.MONTHLY_FIXED) {
+				continue;
+			}
+			try {
+				Integer n = transaction.execute(status -> loans.findForUpdate(loan.getId(), loan.getUserId())
+					.map(fresh -> recalculate(fresh, today))
+					.orElse(0));
+				changed += n == null ? 0 : n;
+			}
+			catch (RuntimeException ex) {
+				log.error("借款 {} 重算失敗，下次啟動會再試", loan.getId(), ex);
+			}
+		}
+		if (changed > 0) {
+			log.info("借款重算：改了 {} 筆每期紀錄", changed);
+		}
+		return changed;
+	}
+
+	/**
+	 * 每月固定還款：已經自動記的期數照目前的算法重算金額（DR-061 利息改四捨五入後，舊的期數才會對上銀行）。
+	 * 使用者手改過的期數照實際金額不動（同 reconcile）；只改已記的金額與日期，不作廢、不補記（補記交給 postDue）。
+	 * 和目前算法一樣的期數不寫任何東西，所以每次啟動都跑也沒關係。沒有登入者：只動這筆借款自己 user_id 的紀錄。
+	 *
+	 * @return 改了幾筆
+	 */
+	@Transactional
+	public int recalculate(Loan loan, LocalDate today) {
+		if (loan.getRepaymentMethod() != RepaymentMethod.MONTHLY_FIXED) {
+			return 0;
+		}
+		LoanFacts f = facts.read(loan);
+		Set<Long> edited = new HashSet<>(revisions.findUserEditedMovementIds(loan.getUserId(), SYSTEM_REASONS));
+		Set<Long> fixed = f.active().stream()
+			.map(CashMovement::getId)
+			.filter(edited::contains)
+			.collect(Collectors.toSet());
+		Map<Key, CashMovement> active = activeByKey(f);
+		int changed = 0;
+		for (Planned p : plan(loan, f, today, fixed, false)) {
+			CashMovement m = active.get(new Key(p.type(), p.period()));
+			if (m != null && !fixed.contains(m.getId()) && p.amount().signum() > 0
+					&& cashMovements.followLoanForPosting(m, p.date(), m.getAccountId(), p.amount(), RECALC_REASON)) {
+				changed++;
+			}
+		}
+		return changed;
 	}
 
 	@Scheduled(cron = "0 10 0 * * *", zone = "Asia/Taipei")

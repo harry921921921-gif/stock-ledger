@@ -26,6 +26,27 @@ class InstallmentCalculatorTest {
 			.isEqualByComparingTo("100");
 	}
 
+	/**
+	 * 每期利息四捨五入到元（DR-061）：照土銀信貸實際對帳，40 萬、2.145%、84 期、每月扣 5,133，
+	 * 扣完第 7 期銀行 App 的剩餘本金是 368,906；無條件進位會算成 368,912。
+	 */
+	@Test
+	void interestRoundsHalfUpLikeTheBank() {
+		InstallmentCalculator.Input in = new InstallmentCalculator.Input(P, 84, YearMonth.of(2026, 4), 26,
+				List.of(new RateChange(LocalDate.of(2026, 3, 26), new BigDecimal("0.02145"))), List.of(), Map.of(),
+				List.of(new PaymentChange(LocalDate.of(2026, 3, 26), new BigDecimal("5133"))));
+
+		List<Installment> s = InstallmentCalculator.schedule(in);
+
+		// 第一期：400,000 × 2.145% ÷ 12 ＝ 715 整，本金 4,418
+		assertThat(s.get(0).interest()).isEqualByComparingTo("715");
+		assertThat(s.get(6).period()).isEqualTo(YearMonth.of(2026, 10));
+		assertThat(s.get(6).remainingAfter()).isEqualByComparingTo("368906");
+		// 進位方向：833.33 → 833（不是 834）、833.5 → 834
+		assertThat(InstallmentCalculator.monthlyInterest(P, RATE)).isEqualByComparingTo("833");
+		assertThat(InstallmentCalculator.monthlyInterest(new BigDecimal("400080"), RATE)).isEqualByComparingTo("834");
+	}
+
 	/** 先乘後除：3.5% ÷ 12 先四捨五入會變成 0.0029166667，24 萬的利息會多算 1 元（審查 Important 1）。 */
 	@Test
 	void interestMultipliesBeforeDividing() {
@@ -33,7 +54,7 @@ class InstallmentCalculatorTest {
 			.isEqualByComparingTo("700");
 		assertThat(InstallmentCalculator.monthlyInterest(new BigDecimal("1200000"), new BigDecimal("0.0275")))
 			.isEqualByComparingTo("2750");
-		assertThat(InstallmentCalculator.monthlyInterest(new BigDecimal("400000"), RATE)).isEqualByComparingTo("834");
+		assertThat(InstallmentCalculator.monthlyInterest(new BigDecimal("400000"), RATE)).isEqualByComparingTo("833");
 	}
 
 	@Test
@@ -45,12 +66,12 @@ class InstallmentCalculatorTest {
 			assertThat(i.number()).isEqualTo(1);
 			assertThat(i.period()).isEqualTo(FIRST);
 			assertThat(i.dueDate()).isEqualTo(LocalDate.of(2026, 1, 5));
-			assertThat(i.interest()).isEqualByComparingTo("834");
-			assertThat(i.principal()).isEqualByComparingTo("6265");
-			assertThat(i.remainingAfter()).isEqualByComparingTo("393735");
+			assertThat(i.interest()).isEqualByComparingTo("833");
+			assertThat(i.principal()).isEqualByComparingTo("6266");
+			assertThat(i.remainingAfter()).isEqualByComparingTo("393734");
 		});
 		assertThat(s.get(59)).satisfies(i -> {
-			assertThat(i.principal()).isEqualByComparingTo("7110");
+			assertThat(i.principal()).isEqualByComparingTo("7081");
 			assertThat(i.interest()).isEqualByComparingTo("15");
 			assertThat(i.remainingAfter()).isEqualByComparingTo("0");
 		});
@@ -183,8 +204,8 @@ class InstallmentCalculatorTest {
 				Map.of(FIRST, new InstallmentCalculator.Posted(null, new BigDecimal("700")))));
 
 		assertThat(s.get(0).interest()).isEqualByComparingTo("700");
-		assertThat(s.get(0).principal()).isEqualByComparingTo("6265");
-		assertThat(s.get(0).remainingAfter()).isEqualByComparingTo("393735");
+		assertThat(s.get(0).principal()).isEqualByComparingTo("6266");
+		assertThat(s.get(0).remainingAfter()).isEqualByComparingTo("393734");
 	}
 
 	private static InstallmentCalculator.Input bank(List<PaymentChange> payments) {

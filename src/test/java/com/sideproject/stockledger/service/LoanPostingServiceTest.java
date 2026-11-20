@@ -29,6 +29,7 @@ import com.sideproject.stockledger.dto.CashAccountForm;
 import com.sideproject.stockledger.entity.AppUser;
 import com.sideproject.stockledger.entity.CashAccountType;
 import com.sideproject.stockledger.entity.CashMovement;
+import com.sideproject.stockledger.entity.CashMovementRevision;
 import com.sideproject.stockledger.entity.CashMovementType;
 import com.sideproject.stockledger.entity.Loan;
 import com.sideproject.stockledger.entity.LoanOrigin;
@@ -38,6 +39,7 @@ import com.sideproject.stockledger.entity.RepaymentMethod;
 import com.sideproject.stockledger.entity.Role;
 import com.sideproject.stockledger.repository.AppUserRepository;
 import com.sideproject.stockledger.repository.CashMovementRepository;
+import com.sideproject.stockledger.repository.CashMovementRevisionRepository;
 import com.sideproject.stockledger.repository.LoanRepository;
 import com.sideproject.stockledger.repository.RateSettingRepository;
 import com.sideproject.stockledger.security.AppUserDetailsService;
@@ -77,6 +79,9 @@ class LoanPostingServiceTest {
 
 	@Autowired
 	private PasswordEncoder encoder;
+
+	@Autowired
+	private CashMovementRevisionRepository revisions;
 
 	@Autowired
 	private JdbcTemplate jdbc;
@@ -121,10 +126,10 @@ class LoanPostingServiceTest {
 		assertThat(rows(loan)).extracting(r -> r.get("type"), r -> r.get("movement_date").toString(),
 				r -> r.get("period").toString(), r -> amount(r))
 			.containsExactly(
-					tuple("LOAN_INTEREST", "2026-09-05", "2026-09-01", "834"),
-					tuple("LOAN_PRINCIPAL", "2026-09-05", "2026-09-01", "6265"),
-					tuple("LOAN_INTEREST", "2026-10-05", "2026-10-01", "821"),
-					tuple("LOAN_PRINCIPAL", "2026-10-05", "2026-10-01", "6278"));
+					tuple("LOAN_INTEREST", "2026-09-05", "2026-09-01", "833"),
+					tuple("LOAN_PRINCIPAL", "2026-09-05", "2026-09-01", "6266"),
+					tuple("LOAN_INTEREST", "2026-10-05", "2026-10-01", "820"),
+					tuple("LOAN_PRINCIPAL", "2026-10-05", "2026-10-01", "6279"));
 	}
 
 	@Test
@@ -162,9 +167,69 @@ class LoanPostingServiceTest {
 		BigDecimal payment = october.stream().map(r -> (BigDecimal) r.get("amount")).reduce(BigDecimal.ZERO,
 				BigDecimal::add);
 		assertThat(payment).isEqualByComparingTo("7099");
-		// 剩餘本金 393,740，利息 ＝ ceil(393740 × 0.025 ÷ 12) ＝ 821
+		// 剩餘本金 393,740，利息 ＝ 393740 × 0.025 ÷ 12 ＝ 820.29，四捨五入 820（DR-061）
 		assertThat(october).filteredOn(r -> r.get("type").equals("LOAN_INTEREST"))
-			.extracting(LoanPostingServiceTest::amount).containsExactly("821");
+			.extracting(LoanPostingServiceTest::amount).containsExactly("820");
+	}
+
+	/**
+	 * DR-061：舊算法（利息無條件進位）記下的期數，啟動時照新算法（四捨五入）重算，寫系統重算的修改紀錄；
+	 * 沒有登入者也能跑；再跑一次不會再改。
+	 */
+	@Test
+	void recalculateFixesPeriodsPostedWithOldRounding() {
+		Loan loan = credit(amyId, bank, "2026-08-20", 60, "2026-09");
+		posting.postDue(loan, LocalDate.parse("2026-10-22"));
+		// 舊算法記的：9 月利息 834、本金 6,265；10 月利息 821、本金 6,278
+		jdbc.update("UPDATE cash_movement SET amount = CASE "
+				+ "WHEN type = 'LOAN_INTEREST' AND period = '2026-09-01' THEN 834 "
+				+ "WHEN type = 'LOAN_PRINCIPAL' AND period = '2026-09-01' THEN 6265 "
+				+ "WHEN type = 'LOAN_INTEREST' THEN 821 ELSE 6278 END WHERE loan_id = ?", loan.getId());
+		SecurityContextHolder.clearContext();
+
+		int changed = posting.recalculate(loan, LocalDate.parse("2026-10-22"));
+
+		assertThat(changed).isEqualTo(4);
+		assertThat(rows(loan)).extracting(r -> r.get("type"), r -> r.get("period").toString(), r -> amount(r))
+			.containsExactly(
+					tuple("LOAN_INTEREST", "2026-09-01", "833"),
+					tuple("LOAN_PRINCIPAL", "2026-09-01", "6266"),
+					tuple("LOAN_INTEREST", "2026-10-01", "820"),
+					tuple("LOAN_PRINCIPAL", "2026-10-01", "6279"));
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM cash_movement_revision WHERE reason = ? AND user_id = ?",
+				Integer.class, LoanPostingService.RECALC_REASON, amyId)).isEqualTo(4);
+		assertThat(posting.recalculate(loan, LocalDate.parse("2026-10-22"))).isZero();
+	}
+
+	/** 使用者照銀行手改過的利息不動；本金照公式（扣款 − 公式利息，同 DR-051 修改借款時）。 */
+	@Test
+	void recalculateKeepsUserEditedPeriods() {
+		Loan loan = credit(amyId, bank, "2026-08-20", 60, "2026-09");
+		posting.postDue(loan, LocalDate.parse("2026-09-30"));
+		Long interest = rows(loan).stream().filter(r -> r.get("type").equals("LOAN_INTEREST"))
+			.map(r -> (Long) r.get("id")).findFirst().orElseThrow();
+		jdbc.update("UPDATE cash_movement SET amount = 834 WHERE id = ?", interest);
+		revisions.save(CashMovementRevision.of(interest, amyId, LocalDateTime.now(clock), CashMovementRevision.EDIT,
+				"amount", "833", "834", "照銀行明細"));
+		SecurityContextHolder.clearContext();
+
+		int changed = posting.recalculate(loan, LocalDate.parse("2026-09-30"));
+
+		assertThat(changed).isZero();
+		assertThat(rows(loan)).extracting(r -> r.get("type"), LoanPostingServiceTest::amount)
+			.containsExactly(tuple("LOAN_INTEREST", "834"), tuple("LOAN_PRINCIPAL", "6266"));
+	}
+
+	/** 質押、到期一次還本金的借款不重算（只有每月固定還款的每期利息改了算法）。 */
+	@Test
+	void recalculateSkipsNonMonthlyLoans() {
+		Loan loan = pledge(amyId, bank, "2026-09-25");
+		posting.postDue(loan, LocalDate.parse("2026-10-25"));
+		jdbc.update("UPDATE cash_movement SET amount = 900 WHERE loan_id = ?", loan.getId());
+		SecurityContextHolder.clearContext();
+
+		assertThat(posting.recalculate(loan, LocalDate.parse("2026-10-25"))).isZero();
+		assertThat(rows(loan)).extracting(LoanPostingServiceTest::amount).containsExactly("900");
 	}
 
 	/** 質押：每月 25 號繳息，金額 ＝ 上次繳息日（第一期為起算日）到這次的利息。 */
@@ -245,15 +310,15 @@ class LoanPostingServiceTest {
 		Loan loan = credit(amyId, bank, "2026-08-20", 60, "2026-09");
 		posting.postDue(loan, LocalDate.parse("2026-09-30"));
 		cashMovements.saveAndFlush(CashMovement.ofLoan(loan, CashMovementType.LOAN_PRINCIPAL,
-				LocalDate.parse("2026-09-25"), bank, new BigDecimal("393735"), null, LocalDateTime.now(clock)));
+				LocalDate.parse("2026-09-25"), bank, new BigDecimal("393734"), null, LocalDateTime.now(clock)));
 
 		posting.postDue(loan, LocalDate.parse("2026-12-31"));
 
-		// 9/5～9/25 共 20 天：393735 × 2.5% × 20 ÷ 365 ＝ 539.36 → 540；之後不再扣款
+		// 9/5～9/25 共 20 天：393734 × 2.5% × 20 ÷ 365 ＝ 539.36 → 540；之後不再扣款
 		assertThat(rows(loan)).filteredOn(r -> r.get("type").equals("LOAN_INTEREST"))
 			.extracting(r -> r.get("movement_date").toString(), r -> r.get("period").toString(),
 					LoanPostingServiceTest::amount)
-			.containsExactly(tuple("2026-09-05", "2026-09-01", "834"), tuple("2026-09-25", "2026-10-01", "540"));
+			.containsExactly(tuple("2026-09-05", "2026-09-01", "833"), tuple("2026-09-25", "2026-10-01", "540"));
 		assertThat(rows(loan)).filteredOn(r -> r.get("type").equals("LOAN_PRINCIPAL")).hasSize(2);
 	}
 

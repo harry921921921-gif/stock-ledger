@@ -33,7 +33,7 @@
 ## 計算規則
 
 - 金額、利率、股價一律 `BigDecimal`，禁止 `double`／`float`。
-- 每次除法、`setScale` 都要明確指定 `RoundingMode`。中間值保留 10 位、`HALF_UP`；最後金額依規格第 5 節：手續費與證交稅 `DOWN`、利息 `UP`、二代健保 `HALF_UP`。
+- 每次除法、`setScale` 都要明確指定 `RoundingMode`。中間值保留 10 位、`HALF_UP`；最後金額依規格第 5 節：手續費與證交稅 `DOWN`、利息 `UP`（每月固定還款的每期利息照銀行 `HALF_UP`，DR-061）、二代健保 `HALF_UP`。
 - 費率、門檻（手續費折扣、融資利率、維持率門檻、二代健保費率等）**不可寫死**，一律從 `RateSetting` 依生效日期取得。
 
 ## 資料庫規則（系統要用 50 年以上）
