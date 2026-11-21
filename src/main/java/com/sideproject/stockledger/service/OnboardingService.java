@@ -364,7 +364,7 @@ public class OnboardingService {
 	/** 錯誤訊息照畫面上欄位的順序列。 */
 	private static final List<String> LOAN_FIELDS = List.of("name", "bank", "repaymentMethod", "type", "startDate",
 			"startPrincipal", "annualRatePercent", "monthlyPayment", "payDay", "remainingPeriods", "dueDate",
-			"payAccountId", "fee");
+			"payAccountId", "fee", "bankRemaining");
 
 	/** 新增借款（呼叫正式頁面同一個 create，規則一樣）。 */
 	@Transactional
@@ -415,7 +415,7 @@ public class OnboardingService {
 		return new LoanForm(f.name(), f.type(), f.bank(), f.origin(), f.originalAmount(), f.startDate(),
 				f.startPrincipal(), f.annualRatePercent(), f.disburseAccountId(), f.payAccountId(), f.payDay(),
 				f.remainingPeriods(), f.firstPeriod(), f.dueDate(), f.repaymentMethod(), f.monthlyPayment(), f.fee(),
-				List.of(), null, null, keep ? f.newPledges() : List.of());
+				List.of(), null, null, keep ? f.newPledges() : List.of(), f.bankRemaining());
 	}
 
 	/** 新借款表單的預設值：信貸、新撥款、每月固定還款、撥款日今天、一列空的質押股票（和正式的新增借款一樣）。 */
@@ -1101,6 +1101,10 @@ public class OnboardingService {
 		try {
 			p = loans.previewLoan(id, form);
 		}
+		catch (LoanValidationException ex) {
+			// 試算時被擋下（例如銀行 App 的剩餘本金差太多，DR-065）：存檔也會被同一個規則擋下，直接當成錯誤
+			return LoanFigures.error(ex.getMessage());
+		}
 		catch (RuntimeException ex) {
 			log.debug("借款試算失敗，確認畫面不顯示系統算出來的數字：{}", ex.getMessage());
 			return LoanFigures.none();
@@ -1113,7 +1117,10 @@ public class OnboardingService {
 		}
 		else if (p.totalPeriods() != null) { // 每月固定還款
 			rows.add(new ConfirmRow("到今天已扣", p.postedPeriods() + " 期（共 " + p.totalPeriods() + " 期）"));
-			rows.add(new ConfirmRow("到今天剩餘本金", money.plain(c.remaining())));
+			rows.add(new ConfirmRow("到今天剩餘本金", money.plain(c.remaining()) + (p.alignedPeriod() == null ? ""
+					: "（照銀行 App；系統原本算 " + money.plain(p.systemRemaining()) + "，差 "
+							+ money.plain(p.systemRemaining().subtract(c.remaining()).abs()) + " 元調到 "
+							+ p.alignedPeriod() + " 那一期）")));
 			rows.add(new ConfirmRow("下次扣款", c.nextDue() == null ? "已經扣完"
 					: c.nextDue() + "　" + money.plain(c.nextAmount()) + "（本金 " + money.plain(p.nextPrincipal())
 							+ "、利息 " + money.plain(p.nextInterest()) + "）"));
@@ -1134,7 +1141,7 @@ public class OnboardingService {
 		if (c.pledge()) {
 			pledgeFigures(c, rows, warnings);
 		}
-		return new LoanFigures(rows, warnings);
+		return new LoanFigures(rows, warnings, List.of());
 	}
 
 	private static String dueText(Integer days) {
@@ -1186,6 +1193,9 @@ public class OnboardingService {
 			rows.add(new ConfirmRow("每月扣款金額", amount(form.monthlyPayment())));
 			rows.add(new ConfirmRow("每月扣款日", number(form.payDay())));
 			rows.add(new ConfirmRow("總期數", number(form.remainingPeriods())));
+			if (form.bankRemaining() != null) { // 選填，有填才列（DR-065）
+				rows.add(new ConfirmRow("銀行 App 的剩餘本金", amount(form.bankRemaining())));
+			}
 		}
 		if (method == RepaymentMethod.INTEREST_ONLY) {
 			rows.add(new ConfirmRow("每月繳息日", number(form.payDay())));

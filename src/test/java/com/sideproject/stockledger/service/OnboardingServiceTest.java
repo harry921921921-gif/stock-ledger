@@ -7,6 +7,7 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.YearMonth;
 import java.util.List;
 
 import org.junit.jupiter.api.AfterEach;
@@ -30,6 +31,7 @@ import com.sideproject.stockledger.dto.ConfirmRow;
 import com.sideproject.stockledger.dto.DoneCheck;
 import com.sideproject.stockledger.dto.LoanCard;
 import com.sideproject.stockledger.dto.LoanFigures;
+import com.sideproject.stockledger.dto.LoanPreview;
 import com.sideproject.stockledger.dto.LoanForm;
 import com.sideproject.stockledger.dto.NewPledgeLine;
 import com.sideproject.stockledger.dto.OnboardingSummary;
@@ -462,6 +464,99 @@ class OnboardingServiceTest {
 				new ConfirmRow("擔保 0056 元大高股息", "1,000 股　股價未更新"),
 				new ConfirmRow("維持率", "116.67%（提醒線 150%、追繳線 130%）"));
 		assertThat(figures.warnings()).containsExactly("維持率 116.67% 低於追繳線 130%，請和券商 App 對照");
+	}
+
+	// ---------- 銀行 App 的剩餘本金（DR-065） ----------
+
+	/** 土銀那種每月固定還款：撥款 8 個月前、每月 26 日扣 5,133。bank 是「銀行 App 的剩餘本金」（null＝沒填）。 */
+	private LoanForm monthlyLoan(Long account, BigDecimal bank) {
+		LocalDate today = LocalDate.now(clock);
+		return new LoanForm("土銀信貸", LoanType.CREDIT, "土地銀行", LoanOrigin.NEW, null, today.minusMonths(8),
+				new BigDecimal("400000"), new BigDecimal("2.145"), null, account, 26, 84, null, null,
+				RepaymentMethod.MONTHLY_FIXED, new BigDecimal("5133"), null, List.of(), null, null, List.of(), bank);
+	}
+
+	/** 最近一期（自動記的期數裡月份最大的）還本與利息：[本金, 利息]。 */
+	private List<BigDecimal> latestPeriod(Long loan) {
+		return jdbc.queryForList("SELECT amount FROM cash_movement WHERE loan_id = ? AND voided = FALSE AND period = "
+				+ "(SELECT MAX(period) FROM cash_movement WHERE loan_id = ? AND type = 'LOAN_PRINCIPAL') "
+				+ "AND type IN ('LOAN_PRINCIPAL', 'LOAN_INTEREST') ORDER BY type", BigDecimal.class, loan, loan);
+	}
+
+	/**
+	 * 新增時填了銀行 App 的剩餘本金（比系統算的少 6 元）：確認畫面照銀行的數字並寫出差額，不留下資料；
+	 * 存檔後最近一期本金 ＋6、利息 −6（扣款總額不變），兩筆修改紀錄原因「照銀行剩餘本金校正」，剩餘本金等於銀行的。
+	 */
+	@Test
+	void bankRemainingAlignsLatestPeriodOnCreate() {
+		Long account = accounts.create(new CashAccountForm("台銀活存", CashAccountType.BANK_DEMAND, "台銀")).getId();
+		LoanPreview system = loans.previewLoan(null, monthlyLoan(account, null));
+		BigDecimal computed = system.card().remaining();
+		BigDecimal bank = computed.subtract(new BigDecimal("6"));
+
+		LoanFigures figures = service.loanFigures(null, monthlyLoan(account, bank));
+
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM loan", Integer.class)).isZero();
+		assertThat(figures.errors()).isEmpty();
+		assertThat(figures.rows()).contains(new ConfirmRow("到今天剩餘本金", money.plain(bank) + "（照銀行 App；系統原本算 "
+				+ money.plain(computed) + "，差 6 元調到 " + YearMonth.from(system.card().nextDue()).minusMonths(1)
+				+ " 那一期）"));
+
+		Long loan = service.addLoan(monthlyLoan(account, bank)).getId();
+		assertThat(loans.fundingView().loans().get(0).remaining()).isEqualByComparingTo(bank);
+		List<BigDecimal> latest = latestPeriod(loan);
+		assertThat(latest.get(0).add(latest.get(1))).isEqualByComparingTo("5133");
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM cash_movement_revision WHERE reason = ?", Integer.class,
+				LoanService.BANK_ALIGN_REASON)).isEqualTo(2);
+	}
+
+	/** 修改已儲存的借款時填（土銀的情況）：同樣校正；再存一次同樣的數字什麼都不改。沒填不動。 */
+	@Test
+	void bankRemainingAlignsOnEditAndIsIdempotent() {
+		Long account = accounts.create(new CashAccountForm("台銀活存", CashAccountType.BANK_DEMAND, "台銀")).getId();
+		Long loan = service.addLoan(monthlyLoan(account, null)).getId();
+		BigDecimal computed = loans.fundingView().loans().get(0).remaining();
+		List<BigDecimal> before = latestPeriod(loan);
+		BigDecimal bank = computed.add(new BigDecimal("3"));
+
+		service.editLoan(loan, monthlyLoan(account, bank), false);
+		service.editLoan(loan, monthlyLoan(account, bank), false);
+		service.editLoan(loan, monthlyLoan(account, null), false);
+
+		assertThat(loans.fundingView().loans().get(0).remaining()).isEqualByComparingTo(bank);
+		List<BigDecimal> after = latestPeriod(loan);
+		assertThat(after.get(0)).isEqualByComparingTo(before.get(0).add(new BigDecimal("3"))); // LOAN_INTEREST
+		assertThat(after.get(1)).isEqualByComparingTo(before.get(1).subtract(new BigDecimal("3"))); // LOAN_PRINCIPAL
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM cash_movement_revision WHERE reason = ?", Integer.class,
+				LoanService.BANK_ALIGN_REASON)).isEqualTo(2);
+	}
+
+	/** 差太多（最近一期的利息不夠減）：確認畫面列成錯誤，存檔也擋下。 */
+	@Test
+	void bankRemainingTooFarIsRejected() {
+		Long account = accounts.create(new CashAccountForm("台銀活存", CashAccountType.BANK_DEMAND, "台銀")).getId();
+		BigDecimal computed = loans.previewLoan(null, monthlyLoan(account, null)).card().remaining();
+		BigDecimal bank = computed.subtract(new BigDecimal("1000"));
+
+		LoanFigures figures = service.loanFigures(null, monthlyLoan(account, bank));
+
+		assertThat(figures.errors()).singleElement().asString().contains("差 1,000 元").contains("請確認");
+		assertThatThrownBy(() -> service.addLoan(monthlyLoan(account, bank)))
+			.isInstanceOf(LoanValidationException.class);
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM loan", Integer.class)).isZero();
+	}
+
+	/** 還沒扣過任何一期：剩餘本金應該就是借款金額，填了不一樣的數字擋下。 */
+	@Test
+	void bankRemainingBeforeFirstPaymentIsRejected() {
+		Long account = accounts.create(new CashAccountForm("台銀活存", CashAccountType.BANK_DEMAND, "台銀")).getId();
+		LocalDate today = LocalDate.now(clock);
+		LoanForm form = new LoanForm("土銀信貸", LoanType.CREDIT, "土地銀行", LoanOrigin.NEW, null, today.minusDays(1),
+				new BigDecimal("400000"), new BigDecimal("2.145"), null, account, today.plusDays(10).getDayOfMonth(),
+				84, null, null, RepaymentMethod.MONTHLY_FIXED, new BigDecimal("5133"), null, List.of(), null, null,
+				List.of(), new BigDecimal("399000"));
+
+		assertThat(service.loanFigures(null, form).errors()).singleElement().asString().contains("還沒扣過");
 	}
 
 	/** 表單不合規則（沒填借款金額）：試算不出來就不顯示，也不留下任何資料。 */

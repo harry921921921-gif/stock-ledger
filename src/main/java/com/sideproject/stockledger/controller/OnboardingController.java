@@ -24,6 +24,7 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 import com.sideproject.stockledger.dto.AccountInput;
 import com.sideproject.stockledger.dto.CashAccountForm;
 import com.sideproject.stockledger.dto.ConfirmRow;
+import com.sideproject.stockledger.dto.LoanFigures;
 import com.sideproject.stockledger.dto.LoanForm;
 import com.sideproject.stockledger.dto.LoanInput;
 import com.sideproject.stockledger.dto.NewPledgeLine;
@@ -529,12 +530,16 @@ public class OnboardingController {
 		BindingResult result = bindLoan(request.getParameterMap(), true);
 		LoanInput input = onboarding.checkLoan(id, (LoanForm) result.getTarget(), result);
 		DraftBinder.put(model, result);
-		String token = input.ok() ? confirmToken(request, session, OnboardingDrafts.target(LOANS, id, null)) : null;
-		List<ConfirmRow> rows = input.ok() ? onboarding.rowsFor(input.form()) : List.of();
-		showConfirm(model, LOANS, id == null ? "借款" : "修改", rows, input.warnings(), input.errors(),
+		// 照這些資料，系統算出來的數字（DR-064）：確認區塊 onboarding/confirm 有 figures 才顯示。
+		// 試算時被擋下的（銀行 App 的剩餘本金差太多，DR-065）存檔也會擋，所以當成錯誤、不發確認代號
+		LoanFigures figures = input.ok() ? onboarding.loanFigures(id, input.form()) : null;
+		List<String> errors = figures != null && !figures.errors().isEmpty() ? figures.errors() : input.errors();
+		boolean ok = errors.isEmpty();
+		String token = ok ? confirmToken(request, session, OnboardingDrafts.target(LOANS, id, null)) : null;
+		List<ConfirmRow> rows = ok ? onboarding.rowsFor(input.form()) : List.of();
+		showConfirm(model, LOANS, id == null ? "借款" : "修改", rows, ok ? input.warnings() : List.of(), errors,
 				loanUrl(id) + "/save", token);
-		// 照這些資料，系統算出來的數字（DR-064）：確認區塊 onboarding/confirm 有 figures 才顯示
-		model.addAttribute("figures", input.ok() ? onboarding.loanFigures(id, input.form()) : null);
+		model.addAttribute("figures", ok ? figures : null);
 		return loansPage(model, id);
 	}
 

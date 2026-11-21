@@ -61,6 +61,13 @@
 		<label for="remainingPeriods">總期數</label>
 		<input id="remainingPeriods" type="number" min="1" max="600" th:field="*{remainingPeriods}" placeholder="7 年就是 84 期">
 		<p class="muted">第一期是撥款日之後的第一個扣款日。</p>
+
+		<!-- 只有引導（DR-065）：已經扣過幾期的借款，以銀行 App 的剩餘本金為準 -->
+		<th:block th:if="${wizard}">
+			<label for="bankRemaining">銀行 App 的剩餘本金（選填）</label>
+			<input id="bankRemaining" type="text" inputmode="numeric" th:field="*{bankRemaining}" placeholder="例如 368906">
+			<p class="muted">已經扣過幾期的話，照銀行 App 填；和系統算的不一樣時，存檔會把差額調到最近一期（本金和利息互調，扣款總額不變）。不填就照系統算的。</p>
+		</th:block>
 	</div>
 
 	<div data-show-source="repaymentMethod" data-show-for="INTEREST_ONLY">

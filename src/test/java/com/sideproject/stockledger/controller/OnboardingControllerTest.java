@@ -1746,6 +1746,61 @@ class OnboardingControllerTest {
 		assertThat(loanCount()).isEqualTo(1);
 	}
 
+	/**
+	 * 每月固定還款的「銀行 App 的剩餘本金」（DR-065）：表單上有這個欄位；差太多時確認畫面列成錯誤、沒有「確認儲存」；
+	 * 差幾元時確認畫面寫出照銀行的數字，確認儲存後剩餘本金就是銀行的。
+	 */
+	@Test
+	@WithUserDetails(value = "ob-cy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void bankRemainingOnMonthlyLoan() throws Exception {
+		MockHttpSession session = new MockHttpSession();
+		Long account = saveAccount(session, "土銀活存", "");
+		mvc.perform(get("/welcome/loans/form").session(session))
+			.andExpect(content().string(containsString("銀行 App 的剩餘本金（選填）")));
+
+		MvcResult far = mvc.perform(monthlyLoanPost(account, "1").session(session)).andExpect(status().isOk()).andReturn();
+		assertThat(errors(far)).singleElement().asString().contains("調不過去");
+		assertThat(far.getModelAndView().getModel().get("formToken")).isNull();
+
+		MvcResult plain = mvc.perform(monthlyLoanPost(account, "").session(session)).andReturn();
+		BigDecimal computed = new BigDecimal(((com.sideproject.stockledger.dto.LoanFigures) plain.getModelAndView()
+			.getModel()
+			.get("figures")).rows()
+			.stream()
+			.filter(r -> r.label().equals("到今天剩餘本金"))
+			.findFirst()
+			.orElseThrow()
+			.value()
+			.replace(",", ""));
+		BigDecimal bank = computed.subtract(BigDecimal.ONE);
+		MvcResult near = mvc.perform(monthlyLoanPost(account, bank.toPlainString()).session(session))
+			.andExpect(content().string(containsString("（照銀行 App；系統原本算 ")))
+			.andReturn();
+		String token = (String) near.getModelAndView().getModel().get("formToken");
+		mvc.perform(post("/welcome/loans/save").param("formToken", token).session(session).with(csrf()))
+			.andExpect(redirectedUrl("/welcome/loans"));
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM cash_movement_revision WHERE reason = '照銀行剩餘本金校正'",
+				Integer.class)).isEqualTo(2);
+	}
+
+	/** 土銀那種每月固定還款（撥款 8 個月前、26 日扣 5,133）；bankRemaining 空字串＝沒填。 */
+	private MockHttpServletRequestBuilder monthlyLoanPost(Long account, String bankRemaining) {
+		return post("/welcome/loans/preview").param("name", "土銀信貸")
+			.param("bank", "土地銀行")
+			.param("origin", "NEW")
+			.param("repaymentMethod", "MONTHLY_FIXED")
+			.param("startDate", LocalDate.now(clock).minusMonths(8).toString())
+			.param("startPrincipal", "400000")
+			.param("annualRatePercent", "2.145")
+			.param("monthlyPayment", "5133")
+			.param("payDay", "26")
+			.param("remainingPeriods", "84")
+			.param("payAccountId", account.toString())
+			.param("fee", "")
+			.param("bankRemaining", bankRemaining)
+			.with(csrf());
+	}
+
 	/** 帳戶、股票的確認畫面沒有這一塊。 */
 	@Test
 	@WithUserDetails(value = "ob-cy", setupBefore = TestExecutionEvent.TEST_EXECUTION)

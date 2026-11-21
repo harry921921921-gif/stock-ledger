@@ -97,6 +97,9 @@ public class LoanService {
 	/** 修改借款後系統重算時寫的修改紀錄原因；有這個原因的紀錄不算使用者手改過（DR-051）。 */
 	public static final String EDIT_REASON = "借款資料修改後重算";
 
+	/** 照銀行 App 的剩餘本金校正最近一期的修改原因（DR-065）；算使用者手改，之後重算都保留。 */
+	public static final String BANK_ALIGN_REASON = "照銀行剩餘本金校正";
+
 	static final String BULLET_NO_INTEREST_WARNING = "這筆借款還清了，但這次沒有記利息；銀行有收利息的話，請勾「現金還款」、還本留空、填利息";
 
 	static final String NEGATIVE_PRINCIPAL = "這樣之後的剩餘本金會變成負數";
@@ -207,7 +210,75 @@ public class LoanService {
 			setThresholds(loan.getId(), form.warnPercent() == null ? DEFAULT_WARN : form.warnPercent(),
 					form.callPercent() == null ? DEFAULT_CALL : form.callPercent());
 		}
+		alignRemaining(loan, form.bankRemaining());
 		return loan;
+	}
+
+	// ---------- 銀行 App 的剩餘本金（DR-065） ----------
+
+	private static void checkBankRemaining(BigDecimal bank) {
+		if (bank == null) {
+			return;
+		}
+		if (bank.signum() < 0) {
+			throw new LoanValidationException("銀行 App 的剩餘本金不能是負數");
+		}
+		if (bank.stripTrailingZeros().scale() > 0) {
+			throw new LoanValidationException("銀行 App 的剩餘本金請輸入整數元");
+		}
+	}
+
+	/**
+	 * 每月固定還款照銀行 App 的剩餘本金校正（DR-065）：差額 ＝ 系統算的到今天剩餘本金 − 銀行的；不是 0 就把最近一期
+	 * 已記的還本加上差額、同一期的利息減掉差額（扣款總額不變），寫修改紀錄（原因 {@link #BANK_ALIGN_REASON}）。
+	 * 之後每期由攤還表從這一期的實際本金往下算。調完本金或利息不能小於等於 0；還沒扣過任何一期也不能校正。
+	 *
+	 * @return 校正的那一期；沒填、不是每月固定還款或沒有差額為 null
+	 */
+	private YearMonth alignRemaining(Loan loan, BigDecimal bank) {
+		if (bank == null || loan.getRepaymentMethod() != RepaymentMethod.MONTHLY_FIXED) {
+			return null;
+		}
+		checkBankRemaining(bank);
+		LoanFacts f = facts.read(loan);
+		BigDecimal computed = whole(f.remaining(today()));
+		BigDecimal diff = computed.subtract(bank);
+		if (diff.signum() == 0) {
+			return null;
+		}
+		Optional<YearMonth> last = f.active().stream()
+			.filter(m -> m.getType() == CashMovementType.LOAN_PRINCIPAL && m.getPeriod() != null)
+			.map(CashMovement::getPeriod)
+			.max(YearMonth::compareTo);
+		if (last.isEmpty()) {
+			throw new LoanValidationException("還沒扣過任何一期，剩餘本金應該就是借款金額 " + money.plain(computed)
+					+ " 元；銀行 App 的剩餘本金請確認，或先不要填");
+		}
+		YearMonth period = last.get();
+		CashMovement principal = periodMovement(f, CashMovementType.LOAN_PRINCIPAL, period);
+		CashMovement interest = periodMovement(f, CashMovementType.LOAN_INTEREST, period);
+		BigDecimal newPrincipal = principal.getAmount().add(diff);
+		BigDecimal newInterest = interest == null ? diff.negate() : interest.getAmount().subtract(diff);
+		if (newPrincipal.signum() <= 0 || newInterest.signum() <= 0 || interest == null) {
+			throw new LoanValidationException("銀行 App 的剩餘本金 " + money.plain(bank) + " 元和系統算的 "
+					+ money.plain(computed) + " 元差 " + money.plain(diff.abs()) + " 元，超過最近一期（" + period
+					+ "）的" + (newPrincipal.signum() <= 0 ? "本金 " + money.plain(principal.getAmount())
+							: "利息 " + money.plain(interest == null ? BigDecimal.ZERO : interest.getAmount()))
+					+ " 元，調不過去；請確認數字有沒有打錯");
+		}
+		cashMovements.followLoanForPosting(principal, principal.getMovementDate(), principal.getAccountId(),
+				newPrincipal, BANK_ALIGN_REASON);
+		cashMovements.followLoanForPosting(interest, interest.getMovementDate(), interest.getAccountId(), newInterest,
+				BANK_ALIGN_REASON);
+		return period;
+	}
+
+	/** 某一期自動記的還本或利息（沒作廢的那一筆）；沒有為 null。 */
+	private static CashMovement periodMovement(LoanFacts f, CashMovementType type, YearMonth period) {
+		return f.active().stream()
+			.filter(m -> m.getType() == type && period.equals(m.getPeriod()))
+			.findFirst()
+			.orElse(null);
 	}
 
 	/**
@@ -228,7 +299,7 @@ public class LoanService {
 		return new LoanForm(f.name(), f.type(), f.bank(), f.origin(), f.originalAmount(), f.startDate(),
 				f.startPrincipal(), f.annualRatePercent(), disburse, f.payAccountId(), payDay, f.remainingPeriods(), first,
 				f.dueDate(), f.repaymentMethod(), f.monthlyPayment(), f.fee(), f.collateral(), f.warnPercent(),
-				f.callPercent(), f.newPledges());
+				f.callPercent(), f.newPledges(), method == RepaymentMethod.MONTHLY_FIXED ? f.bankRemaining() : null);
 	}
 
 	/**
@@ -251,6 +322,7 @@ public class LoanService {
 			throw new LoanValidationException("只有股票質押要選擔保股票");
 		}
 		checkNewPledges(filledPledges(form));
+		checkBankRemaining(form.bankRemaining());
 		if (method == RepaymentMethod.MONTHLY_FIXED) {
 			checkSchedule(form, rate);
 		}
@@ -488,6 +560,16 @@ public class LoanService {
 	 */
 	@Transactional
 	public LoanEditResult edit(Long id, LoanForm submitted, boolean confirmShortfall) {
+		checkBankRemaining(submitted.bankRemaining());
+		LoanEditResult result = editContract(id, submitted, confirmShortfall);
+		// 合約改好、期數重算完，才照銀行 App 的剩餘本金校正最近一期（DR-065）
+		if (result.loan().getRepaymentMethod() == RepaymentMethod.MONTHLY_FIXED) {
+			alignRemaining(result.loan(), submitted.bankRemaining());
+		}
+		return result;
+	}
+
+	private LoanEditResult editContract(Long id, LoanForm submitted, boolean confirmShortfall) {
 		Long userId = currentUser.id();
 		Loan loan = findForUpdate(id);
 		if (changed(submitted.origin(), loan.getOrigin())) {
@@ -816,25 +898,33 @@ public class LoanService {
 			throw new IllegalStateException("previewLoan 會回滾整個交易，只能在沒有交易的地方呼叫（例如 Controller）");
 		}
 		TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+		// 先照系統算（不帶銀行 App 的剩餘本金），記下原本的剩餘本金，再照存檔時一樣的規則校正（DR-065）
+		LoanForm base = form.withoutBankRemaining();
 		Long loanId = id;
 		if (id == null) {
-			loanId = create(form).getId();
+			loanId = create(base).getId();
 		}
 		else {
-			edit(id, form, true); // 確認畫面只是試算：借款改小不夠付股票時，照「確定修改」的結果算
+			edit(id, base, true); // 確認畫面只是試算：借款改小不夠付股票時，照「確定修改」的結果算
 		}
 		Long target = loanId;
-		LoanCard card = fundingView().loans().stream().filter(c -> c.id().equals(target)).findFirst().orElseThrow();
 		Loan loan = findForUpdate(target);
+		BigDecimal systemRemaining = null;
+		YearMonth aligned = null;
+		if (form.bankRemaining() != null && loan.getRepaymentMethod() == RepaymentMethod.MONTHLY_FIXED) {
+			systemRemaining = whole(facts.read(loan).remaining(today()));
+			aligned = alignRemaining(loan, form.bankRemaining());
+		}
+		LoanCard card = fundingView().loans().stream().filter(c -> c.id().equals(target)).findFirst().orElseThrow();
 		if (loan.getRepaymentMethod() != RepaymentMethod.MONTHLY_FIXED) {
-			return new LoanPreview(card, null, null, null, null);
+			return new LoanPreview(card, null, null, null, null, null, null);
 		}
 		LocalDate today = today();
 		List<Installment> all = InstallmentCalculator.schedule(facts.read(loan).installmentInput());
 		int posted = (int) all.stream().filter(i -> !i.dueDate().isAfter(today)).count();
 		Optional<Installment> next = all.stream().filter(i -> i.dueDate().isAfter(today)).findFirst();
 		return new LoanPreview(card, all.size(), posted, next.map(Installment::principal).orElse(null),
-				next.map(Installment::interest).orElse(null));
+				next.map(Installment::interest).orElse(null), aligned == null ? null : systemRemaining, aligned);
 	}
 
 	/**
