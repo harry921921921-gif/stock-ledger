@@ -3,8 +3,7 @@
 <body>
 <!--
 	第一次使用引導共用片段（設計文件 2026-10-25-onboarding 3、3.2、4）。
-	stepper(n)：步驟列，n 是目前在第幾步（歡迎頁 0、帳戶 1、借款 2、股票 3、擔保 4、完成 5）；比 n 小的標成做完。
-	  model 有 skipped（第幾步的清單，例如完成頁沒設定擔保時是 [4]）時，那幾步標成略過（劃線），由 Service 判斷。
+	stepper(n)：步驟列，n 是目前在第幾步（歡迎頁 0、帳戶 1、借款 2、股票 3、完成 4；v1.21 拿掉擔保，DR-063）；比 n 小的標成做完。
 
 	有表單的步驟頁：整頁的欄位放在 <form id="step-form" method="post">，下面的按鈕用 form="step-form" 和 formaction
 	送出同一個表單，所以按鈕可以放在頁面任何地方。goUrl 是這一步的 /welcome/{step}/go，伺服器只存草稿、不驗證，再轉到 to。
@@ -17,8 +16,8 @@
 	leaveButton()：「先離開，下次再繼續」（自己一個小表單）。
 -->
 <ol class="stepper" th:fragment="stepper(n)">
-	<li th:each="label, it : ${ {'帳戶', '借款', '股票', '擔保', '完成'} }"
-		th:classappend="${it.count == n} ? 'now' : (${it.count < n} ? (${skipped != null and #lists.contains(skipped, it.count)} ? 'done skipped' : 'done'))"
+	<li th:each="label, it : ${ {'帳戶', '借款', '股票', '完成'} }"
+		th:classappend="${it.count == n} ? 'now' : (${it.count < n} ? 'done')"
 		th:text="${it.count + ' ' + label}">1 帳戶</li>
 </ol>
 

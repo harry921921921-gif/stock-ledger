@@ -25,10 +25,8 @@ import org.springframework.test.context.ActiveProfiles;
 import com.sideproject.stockledger.TestcontainersConfig;
 import com.sideproject.stockledger.dto.CashAccountForm;
 import com.sideproject.stockledger.dto.CashMovementForm;
-import com.sideproject.stockledger.dto.CollateralForm;
-import com.sideproject.stockledger.dto.CollateralPage;
-import com.sideproject.stockledger.dto.CollateralPick;
 import com.sideproject.stockledger.dto.ConfirmRow;
+import com.sideproject.stockledger.dto.DoneCheck;
 import com.sideproject.stockledger.dto.LoanForm;
 import com.sideproject.stockledger.dto.OnboardingSummary;
 import com.sideproject.stockledger.dto.OpeningForm;
@@ -61,6 +59,9 @@ class OnboardingServiceTest {
 
 	@Autowired
 	private TradeService trades;
+
+	@Autowired
+	private LoanService loans;
 
 	@Autowired
 	private CashMovementService movements;
@@ -145,7 +146,7 @@ class OnboardingServiceTest {
 		assertThat(service.urlOf(OnboardingStep.ACCOUNTS)).isEqualTo("/welcome/accounts");
 		assertThat(service.urlOf(OnboardingStep.LOANS)).isEqualTo("/welcome/loans");
 		assertThat(service.urlOf(OnboardingStep.STOCKS)).isEqualTo("/welcome/stocks");
-		assertThat(service.urlOf(OnboardingStep.COLLATERAL)).isEqualTo("/welcome/collateral");
+		assertThat(service.urlOf(OnboardingStep.COLLATERAL)).isEqualTo("/welcome/done"); // DR-063
 		assertThat(service.urlOf(OnboardingStep.DONE)).isEqualTo("/");
 	}
 
@@ -379,150 +380,24 @@ class OnboardingServiceTest {
 				new SavedRow(settlement, "玉山交割戶（證券交割戶）　沒填餘額"));
 	}
 
-	// ---------- 擔保這一步（Task 7） ----------
+	// ---------- 引導沒有擔保這一步（DR-063） ----------
 
-	/** 擔保頁的持股清單與預設：還沒設定擔保時全部勾、股數是全部持股；存了之後照存的內容，別的股票沒勾。 */
+	/** 完成頁對帳表的質押那一列：寫出擔保股票，「改擔保」連到資金來源頁那張借款卡片。 */
 	@Test
-	void collateralPageDefaultsAndSavedRows() {
+	void doneCheckLinksCollateralToFundingCard() {
 		Pledged p = pledgedWithStocks();
-
-		CollateralPage page = service.collateralPage(p.loan());
-		assertThat(page.loanName()).isEqualTo("玉山質押");
-		assertThat(page.rows()).extracting(CollateralPage.Row::code, CollateralPage.Row::held,
-				CollateralPage.Row::pledged)
-			.containsExactly(org.assertj.core.groups.Tuple.tuple("0050", 2000L, null),
-					org.assertj.core.groups.Tuple.tuple("0056", 1000L, null));
-		assertThat(page.warnPercent()).isEqualByComparingTo("150");
-		assertThat(page.callPercent()).isEqualByComparingTo("130");
-		assertThat(page.saved()).isEmpty();
-		assertThat(service.collateralForm(p.loan()).collateral()).containsExactly(
-				new CollateralPick(p.stock0050(), 2000L), new CollateralPick(p.stock0056(), 1000L));
-
-		service.saveCollateral(p.loan(), List.of(new CollateralPick(p.stock0050(), 1500L)), new BigDecimal("150"),
-				new BigDecimal("130"));
-
-		assertThat(service.collateralPage(p.loan()).saved()).containsExactly("0050 元大台灣50　1,500 股");
-		assertThat(service.collateralForm(p.loan()).collateral()).containsExactly(
-				new CollateralPick(p.stock0050(), 1500L), new CollateralPick(null, 1000L));
+		loans.setCollateral(p.loan(), "0050", 2000L);
+		DoneCheck row = service.doneChecks()
+			.stream()
+			.filter(c -> c.item().equals("玉山質押"))
+			.findFirst()
+			.orElseThrow();
+		assertThat(row.value()).contains("擔保 0050 2,000 股");
+		assertThat(row.links()).contains(new DoneCheck.Link("改擔保", "/funding#loan-" + p.loan()));
 	}
 
-	/**
-	 * 第二筆質押押同一批股票：預設股數是持股扣掉其他（沒作廢）質押已押的；可押的是 0 就不勾。
-	 * 第一筆照預設（全部持股）存好後，第二筆的預設是 0、不勾，照預設預覽可以過。
-	 */
-	@Test
-	void secondPledgeDefaultsToAvailableShares() {
-		Pledged p = pledgedWithStocks();
-		Long second = service.addLoan(pledge("國泰質押", p.account())).getId();
-		CollateralForm first = service.collateralForm(p.loan());
-		service.saveCollateral(p.loan(), first.collateral(), first.warnPercent(), first.callPercent());
 
-		assertThat(service.collateralPage(second).rows()).extracting(CollateralPage.Row::code,
-				CollateralPage.Row::held, CollateralPage.Row::available)
-			.containsExactly(org.assertj.core.groups.Tuple.tuple("0050", 2000L, 0L),
-					org.assertj.core.groups.Tuple.tuple("0056", 1000L, 0L));
-		CollateralForm defaults = service.collateralForm(second);
-		assertThat(defaults.collateral()).containsExactly(new CollateralPick(null, 0L), new CollateralPick(null, 0L));
-		assertThat(service.checkCollateral(second, defaults,
-				new org.springframework.validation.BeanPropertyBindingResult(defaults, "form"))).isEmpty();
-
-		// 第一筆只押一部分：第二筆的預設是剩下的、勾起來
-		service.saveCollateral(p.loan(), List.of(new CollateralPick(p.stock0050(), 1500L)), first.warnPercent(),
-				first.callPercent());
-		assertThat(service.collateralForm(second).collateral()).containsExactly(
-				new CollateralPick(p.stock0050(), 500L), new CollateralPick(p.stock0056(), 1000L));
-		// 已經存了第二筆：沒押的那檔預設也是可押的股數
-		service.saveCollateral(second, List.of(new CollateralPick(p.stock0056(), 1000L)), first.warnPercent(),
-				first.callPercent());
-		assertThat(service.collateralForm(second).collateral()).containsExactly(new CollateralPick(null, 500L),
-				new CollateralPick(p.stock0056(), 1000L));
-	}
-
-	/** 儲存擔保：勾的照股數存，沒勾的拿掉（呼叫 LoanService.setCollateral，0 ＝ 拿掉）。 */
-	@Test
-	void saveCollateralSetsShares() {
-		Pledged p = pledgedWithStocks();
-
-		service.saveCollateral(p.loan(), List.of(new CollateralPick(p.stock0050(), 2000L),
-				new CollateralPick(p.stock0056(), 400L)), new BigDecimal("150"), new BigDecimal("130"));
-		assertThat(collateralShares(p.loan())).containsExactly(2000L, 400L);
-
-		service.saveCollateral(p.loan(), List.of(new CollateralPick(null, 2000L),
-				new CollateralPick(p.stock0056(), 1000L)), new BigDecimal("150"), new BigDecimal("130"));
-		assertThat(collateralShares(p.loan())).containsExactly(1000L);
-	}
-
-	/** 門檻只有和目前生效值不同才寫新的 RateSetting 版本：預設值存兩次不寫，改了寫一次，再存一樣的不寫。 */
-	@Test
-	void unchangedThresholdsWriteNoRateSetting() {
-		Pledged p = pledgedWithStocks();
-		List<CollateralPick> picks = List.of(new CollateralPick(p.stock0050(), 2000L));
-
-		service.saveCollateral(p.loan(), picks, new BigDecimal("150"), new BigDecimal("130"));
-		service.saveCollateral(p.loan(), picks, new BigDecimal("150.00"), new BigDecimal("130"));
-		assertThat(thresholdRows(p.loan())).isZero();
-
-		service.saveCollateral(p.loan(), picks, new BigDecimal("160"), new BigDecimal("130"));
-		assertThat(thresholdRows(p.loan())).isEqualTo(2);
-		service.saveCollateral(p.loan(), picks, new BigDecimal("160"), new BigDecimal("130"));
-		assertThat(thresholdRows(p.loan())).isEqualTo(2);
-		assertThat(service.collateralPage(p.loan()).warnPercent()).isEqualByComparingTo("160");
-	}
-
-	/** 好幾檔一起存：有一檔超過持股就全部不存（同一個交易），訊息和資金來源頁一樣。 */
-	@Test
-	void saveCollateralIsAllOrNothing() {
-		Pledged p = pledgedWithStocks();
-
-		assertThatThrownBy(() -> service.saveCollateral(p.loan(), List.of(new CollateralPick(p.stock0050(), 2000L),
-				new CollateralPick(p.stock0056(), 1001L)), new BigDecimal("160"), new BigDecimal("130")))
-			.isInstanceOf(LoanValidationException.class)
-			.hasMessage("擔保股數不能超過持有股數（1,000 股）");
-
-		assertThat(collateralShares(p.loan())).isEmpty();
-		assertThat(thresholdRows(p.loan())).isZero();
-	}
-
-	/** 進擔保那一步：第一筆還沒設定擔保的質押；都設定過就第一筆。上一步、下一步照質押的順序。 */
-	@Test
-	void pledgeOrderForCollateralPages() {
-		Pledged p = pledgedWithStocks();
-		Long second = service.addLoan(pledge("國泰質押", p.account())).getId();
-
-		assertThat(service.collateralEntryUrl()).isEqualTo("/welcome/collateral/" + p.loan());
-		service.saveCollateral(p.loan(), List.of(new CollateralPick(p.stock0050(), 100L)), new BigDecimal("150"),
-				new BigDecimal("130"));
-		assertThat(service.collateralEntryUrl()).isEqualTo("/welcome/collateral/" + second);
-		assertThat(service.collateralSkipped()).isTrue();
-		service.saveCollateral(second, List.of(new CollateralPick(p.stock0056(), 100L)), new BigDecimal("150"),
-				new BigDecimal("130"));
-		assertThat(service.collateralEntryUrl()).isEqualTo("/welcome/collateral/" + p.loan());
-		assertThat(service.collateralSkipped()).isFalse();
-
-		assertThat(service.collateralBackUrl(p.loan())).isEqualTo("/welcome/stocks");
-		assertThat(service.collateralBackUrl(second)).isEqualTo("/welcome/collateral/" + p.loan());
-		assertThat(service.collateralNextUrl(p.loan())).isEqualTo("/welcome/collateral/" + second);
-		assertThat(service.collateralNextUrl(second)).isEqualTo("/welcome/done");
-		assertThat(service.doneBackUrl()).isEqualTo("/welcome/collateral/" + second);
-		// 擔保頁的下一步按鈕：最後一筆到完成頁，不是最後一筆到下一筆質押
-		assertThat(service.collateralPage(p.loan()).nextLabel()).isEqualTo("下一步：下一筆質押 →");
-		assertThat(service.collateralPage(second).nextLabel()).isEqualTo("下一步：完成 →");
-	}
-
-	/** 別人的、信貸、不存在的借款都沒有擔保頁（404）。 */
-	@Test
-	void collateralPageOnlyForMyPledges() {
-		Pledged p = pledgedWithStocks();
-		loginAs("ob-ben");
-		assertThatThrownBy(() -> service.collateralPage(p.loan())).isInstanceOf(NotFoundException.class);
-		assertThatThrownBy(() -> service.saveCollateral(p.loan(), List.of(), new BigDecimal("150"),
-				new BigDecimal("130"))).isInstanceOf(NotFoundException.class);
-		loginAs("ob-amy");
-		assertThat(service.collateralSkipped()).isTrue();
-		assertThat(service.doneBackUrl()).isEqualTo("/welcome/collateral/" + p.loan());
-	}
-
-	private record Pledged(Long account, Long loan, Long stock0050, Long stock0056) {
+	private record Pledged(Long account, Long loan) {
 	}
 
 	/** 一個交割戶、一筆質押、持有 0050 2,000 股與 0056 1,000 股。 */
@@ -537,7 +412,7 @@ class OnboardingServiceTest {
 		trades.create(buy("0050", today.minusDays(4), settlement));
 		trades.create(buy("0056", today.minusDays(3), settlement));
 		Long loan = service.addLoan(pledge("玉山質押", settlement)).getId();
-		return new Pledged(settlement, loan, stockId("0050"), stockId("0056"));
+		return new Pledged(settlement, loan);
 	}
 
 	private LoanForm pledge(String name, Long account) {
@@ -545,20 +420,6 @@ class OnboardingServiceTest {
 		return new LoanForm(name, LoanType.PLEDGE, "玉山銀行", LoanOrigin.NEW, null, today.minusDays(60),
 				new BigDecimal("500000"), new BigDecimal("2.5"), null, account, null, null, null, today.plusDays(300),
 				RepaymentMethod.BULLET, null, null, List.of(), null, null);
-	}
-
-	private Long stockId(String code) {
-		return jdbc.queryForObject("SELECT id FROM stock WHERE code = ?", Long.class, code);
-	}
-
-	private List<Long> collateralShares(Long loan) {
-		return jdbc.queryForList("SELECT shares FROM pledge_collateral WHERE loan_id = ? ORDER BY stock_id", Long.class,
-				loan);
-	}
-
-	private int thresholdRows(Long loan) {
-		return jdbc.queryForObject("SELECT COUNT(*) FROM rate_setting WHERE loan_id = ? AND kind IN "
-				+ "('MAINTENANCE_WARN', 'MAINTENANCE_CALL')", Integer.class, loan);
 	}
 
 	private TradeForm buy(String code, LocalDate date, Long account) {

@@ -250,7 +250,6 @@ input[type="date"], input[type="number"], input[type="month"] { width: 100%; pad
 .stepper li { flex: 1; min-width: 80px; text-align: center; font-size: 13px; padding: 6px 4px; border-bottom: 3px solid var(--border); color: var(--muted); }
 .stepper li.done { border-color: var(--success-text); color: var(--success-text); }
 .stepper li.now { border-color: var(--primary); color: var(--primary); font-weight: 700; }
-.stepper li.skipped { text-decoration: line-through; }
 .step-actions { display: flex; gap: 12px; align-items: center; justify-content: space-between; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); }
 .summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 16px 0; }
 .wizard .back { margin: 0 0 8px; }

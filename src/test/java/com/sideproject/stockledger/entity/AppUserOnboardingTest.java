@@ -59,7 +59,7 @@ class AppUserOnboardingTest {
 		assertThat(OnboardingStep.ACCOUNTS.url()).isEqualTo("/welcome/accounts");
 		assertThat(OnboardingStep.LOANS.url()).isEqualTo("/welcome/loans");
 		assertThat(OnboardingStep.STOCKS.url()).isEqualTo("/welcome/stocks");
-		assertThat(OnboardingStep.COLLATERAL.url()).isEqualTo("/welcome/collateral");
+		assertThat(OnboardingStep.COLLATERAL.url()).isEqualTo("/welcome/done");
 		assertThat(OnboardingStep.DONE.url()).isEqualTo("/");
 	}
 

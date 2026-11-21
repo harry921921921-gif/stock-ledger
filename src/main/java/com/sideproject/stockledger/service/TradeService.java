@@ -561,7 +561,7 @@ public class TradeService {
 		}
 	}
 
-	/** 擔保超過持股時訊息最後的修改方式；引導換成指到第 4 步（OnboardingService.voidStock）。 */
+	/** 擔保超過持股時訊息最後的修改方式（引導裡作廢股票也用這句，DR-063）。 */
 	static final String COLLATERAL_FIX_HINT = "請先到資金來源頁調整擔保股數";
 
 	/** 質押中的擔保股數合計不能超過持股（賣出或改股數後；spec 5.5）。已還清、已作廢的質押不算（PledgeStatusService）。 */

@@ -23,7 +23,6 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
 import com.sideproject.stockledger.dto.AccountInput;
 import com.sideproject.stockledger.dto.CashAccountForm;
-import com.sideproject.stockledger.dto.CollateralForm;
 import com.sideproject.stockledger.dto.ConfirmRow;
 import com.sideproject.stockledger.dto.LoanForm;
 import com.sideproject.stockledger.dto.LoanInput;
@@ -50,7 +49,7 @@ public class OnboardingController {
 
 	private static final String HOME = "redirect:/";
 
-	/** 有表單、會留草稿的步驟；網址 /welcome/{step} 的 step 也是草稿的 formKey。擔保頁（collateral-{loanId}）有自己的 go。 */
+	/** 有表單、會留草稿的步驟；網址 /welcome/{step} 的 step 也是草稿的 formKey。 */
 	private static final Set<String> DRAFT_STEPS = Set.of("accounts", "loans", "stocks");
 
 	/**
@@ -62,7 +61,6 @@ public class OnboardingController {
 			"accounts", "/welcome/accounts",
 			"loans", "/welcome/loans",
 			"stocks", "/welcome/stocks",
-			"collateral", "/welcome/collateral",
 			"done", "/welcome/done",
 			"home", "/");
 
@@ -85,9 +83,6 @@ public class OnboardingController {
 	private static final String STOCKS = "stocks";
 
 	private static final String STOCKS_URL = "/welcome/stocks";
-
-	/** 股票頁「股票記完了，下一步 →」的 to：去處依有沒有質押借款而定（{@link OnboardingService#afterStocks}）。 */
-	private static final String NEXT = "next";
 
 	private final OnboardingService onboarding;
 	private final OnboardingDrafts drafts;
@@ -114,11 +109,10 @@ public class OnboardingController {
 	@GetMapping("/welcome/done")
 	public String done(Model model) {
 		return unlessDone(() -> {
-			model.addAttribute("stepNumber", 5);
+			model.addAttribute("stepNumber", 4);
 			model.addAttribute("summary", onboarding.summary());
 			model.addAttribute("checks", onboarding.doneChecks());
-			model.addAttribute("backUrl", onboarding.doneBackUrl()); // 最後一個擔保頁，沒有質押回股票（設計文件 4）
-			model.addAttribute("skipped", onboarding.collateralSkipped() ? List.of(4) : List.of());
+			model.addAttribute("backUrl", STOCKS_URL);
 			return "onboarding/done";
 		});
 	}
@@ -138,9 +132,6 @@ public class OnboardingController {
 			drafts.save(session, step, formParams(request, session, step));
 			if (!mayLeave(step, to)) {
 				return "redirect:/welcome/" + step;
-			}
-			if (STOCKS.equals(step) && NEXT.equals(to)) {
-				return "redirect:" + onboarding.afterStocks(); // 有質押 → 擔保，沒有 → 完成頁（Service 決定）
 			}
 			if ("home".equals(to)) {
 				onboarding.markLeft(session); // 「先離開」：這個 session 裡 GET / 不再轉回引導
@@ -921,138 +912,12 @@ public class OnboardingController {
 		return "onboarding/stocks";
 	}
 
-	// ---------- 4 擔保（設計文件 3、4、7a-3、7a-4）----------
-	// 每筆質押一頁 /welcome/collateral/{loanId}，草稿 key 是 collateral-{loanId}。沒有「修改」：表單本身就是這筆質押目前的
-	// 擔保股票（存過就照存的內容），存好在上方「已儲存」列出。預覽、確認儲存、鎖欄位、過期訊息的做法和其他步驟一樣。
-	// 帶 {loanId} 的先 collateralPage(loanId)：別人的、不存在、已作廢或不是質押 → 404。
+	// ---------- 擔保這一步已拿掉（DR-063）----------
+	// 質押的擔保股票在借款這一步記；擔保股數到資金來源頁改。舊網址（書籤、停在 COLLATERAL 的進度）一律轉到完成頁。
 
-	private static final String COLLATERAL_URL = "/welcome/collateral";
-
-	/** 進擔保那一步：第一筆還沒設定擔保股票的質押，都設定過就第一筆（Service 決定）。 */
-	@GetMapping(COLLATERAL_URL)
+	@GetMapping({ "/welcome/collateral", "/welcome/collateral/**" })
 	public String collateral() {
-		return unlessDone(() -> {
-			onboarding.reach(OnboardingStep.COLLATERAL);
-			return "redirect:" + onboarding.collateralEntryUrl();
-		});
-	}
-
-	@GetMapping(COLLATERAL_URL + "/{loanId}")
-	public String collateralOf(@PathVariable Long loanId, HttpSession session, Model model) {
-		return unlessDone(() -> {
-			onboarding.collateralPage(loanId);
-			onboarding.reach(OnboardingStep.COLLATERAL);
-			Optional<Map<String, String[]>> draft = drafts.load(session, collateralKey(loanId));
-			if (draft.isPresent()) {
-				DraftBinder.put(model, bindCollateral(draft.get()));
-			}
-			else {
-				model.addAttribute("form", onboarding.collateralForm(loanId));
-			}
-			return collateralPage(model, loanId);
-		});
-	}
-
-	@PostMapping(COLLATERAL_URL + "/{loanId}/preview")
-	public String previewCollateral(@PathVariable Long loanId, HttpServletRequest request, HttpSession session,
-			Model model) {
-		return unlessDone(() -> {
-			onboarding.collateralPage(loanId);
-			BindingResult result = bindCollateral(request.getParameterMap());
-			CollateralForm form = (CollateralForm) result.getTarget();
-			List<String> errors = onboarding.checkCollateral(loanId, form, result);
-			DraftBinder.put(model, result);
-			String target = OnboardingDrafts.target(collateralKey(loanId), null, null);
-			String token = errors.isEmpty() ? confirmToken(request, session, target) : null;
-			List<ConfirmRow> rows = errors.isEmpty() ? onboarding.rowsFor(loanId, form) : List.of();
-			showConfirmAt(model, collateralUrl(loanId) + "/go?to=stay", "擔保股票", rows, List.of(), errors,
-					collateralUrl(loanId) + "/save", token);
-			return collateralPage(model, loanId);
-		});
-	}
-
-	/** 「確認儲存」：順序和其他步驟一樣（用掉代號 → 拿出收起來的內容 → 綁定、檢查 → 存檔），存好回到同一頁。 */
-	@PostMapping(COLLATERAL_URL + "/{loanId}/save")
-	public String saveCollateral(@PathVariable Long loanId, @RequestParam(required = false) String formToken,
-			HttpSession session, Model model, RedirectAttributes redirect) {
-		return unlessDone(() -> {
-			onboarding.collateralPage(loanId);
-			String page = "redirect:" + collateralUrl(loanId);
-			if (!tokens.consume(session, formToken)) {
-				redirect.addFlashAttribute("notice", ALREADY_SUBMITTED);
-				return page;
-			}
-			Optional<Map<String, String[]>> confirmed = drafts.takeConfirmed(session, formToken,
-					OnboardingDrafts.target(collateralKey(loanId), null, null));
-			if (confirmed.isEmpty()) {
-				redirect.addFlashAttribute("notice", CONFIRM_EXPIRED);
-				return page;
-			}
-			BindingResult result = bindCollateral(confirmed.get());
-			CollateralForm form = (CollateralForm) result.getTarget();
-			List<String> errors = onboarding.checkCollateral(loanId, form, result);
-			if (errors.isEmpty()) {
-				try {
-					onboarding.saveCollateral(loanId, form.collateral(), form.warnPercent(), form.callPercent());
-				}
-				catch (IllegalArgumentException ex) { // 含 LoanValidationException
-					errors = List.of(ex.getMessage());
-				}
-			}
-			if (!errors.isEmpty()) {
-				DraftBinder.put(model, result);
-				showConfirmAt(model, collateralUrl(loanId) + "/go?to=stay", "擔保股票", List.of(), List.of(), errors,
-						collateralUrl(loanId) + "/save", null);
-				return collateralPage(model, loanId);
-			}
-			drafts.clear(session, collateralKey(loanId));
-			return page;
-		});
-	}
-
-	/**
-	 * 擔保頁的「上一步」「下一步」「之後再設定」「先離開」「回去修改」：先存草稿（不驗證、不存資料），再轉到
-	 * 上一筆質押或股票（back）、下一筆質押或完成頁（next、later）、總覽（home）、同一頁（stay 或不認得的 to）。
-	 */
-	@PostMapping(COLLATERAL_URL + "/{loanId}/go")
-	public String goFromCollateral(@PathVariable Long loanId, @RequestParam(required = false) String to,
-			HttpServletRequest request, HttpSession session) {
-		return unlessDone(() -> {
-			onboarding.collateralPage(loanId);
-			String key = collateralKey(loanId);
-			drafts.save(session, key, formParams(request, session, key));
-			String destination = switch (to == null ? "" : to) {
-				case "back" -> onboarding.collateralBackUrl(loanId);
-				case NEXT, "later" -> onboarding.collateralNextUrl(loanId);
-				case "home" -> "/";
-				default -> collateralUrl(loanId);
-			};
-			return "redirect:" + destination;
-		});
-	}
-
-	private BindingResult bindCollateral(Map<String, String[]> params) {
-		return draftBinder.bind("form", CollateralForm.class, params, false);
-	}
-
-	private static String collateralKey(Long loanId) {
-		return "collateral-" + loanId;
-	}
-
-	private static String collateralUrl(Long loanId) {
-		return COLLATERAL_URL + "/" + loanId;
-	}
-
-	private String collateralPage(Model model, Long loanId) {
-		model.addAttribute("stepNumber", 4);
-		model.addAttribute("page", onboarding.collateralPage(loanId));
-		model.addAttribute("goUrl", collateralUrl(loanId) + "/go");
-		model.addAttribute("previewUrl", collateralUrl(loanId) + "/preview");
-		if (!model.containsAttribute("confirm")) {
-			model.addAttribute("confirm", false);
-			model.addAttribute("locked", false);
-		}
-		return "onboarding/collateral";
+		return unlessDone(() -> "redirect:/welcome/done");
 	}
 
 	// ---------- 每一步共用：確認區塊 ----------

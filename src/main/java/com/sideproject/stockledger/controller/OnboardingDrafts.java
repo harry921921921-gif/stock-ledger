@@ -23,7 +23,7 @@ import com.sideproject.stockledger.security.CurrentUser;
  * 草稿依登入者分開存（session 屬性名稱帶 user id）：登入時 Spring Security 換 session id 但保留屬性，
  * 同一個瀏覽器沒登出就換人登入時，下一個人不會看到上一個人打的資料。
  *
- * <p>formKey：{@code accounts}、{@code loans}、{@code stocks}、{@code collateral-{loanId}}；
+ * <p>formKey：{@code accounts}、{@code loans}、{@code stocks}；
  * 修改已儲存的資料時，打到一半的新資料另外收在 {@code <key>:new}，改完或取消後放回表單。
  */
 @Component

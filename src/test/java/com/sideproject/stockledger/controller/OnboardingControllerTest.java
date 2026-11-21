@@ -151,8 +151,6 @@ class OnboardingControllerTest {
 		mvc.perform(post("/welcome/stocks/sources/add").with(csrf())).andExpect(redirectedUrl("/"));
 		mvc.perform(get("/welcome/collateral")).andExpect(redirectedUrl("/"));
 		mvc.perform(get("/welcome/collateral/1")).andExpect(redirectedUrl("/"));
-		mvc.perform(post("/welcome/collateral/1/preview").with(csrf())).andExpect(redirectedUrl("/"));
-		mvc.perform(post("/welcome/collateral/1/go").param("to", "next").with(csrf())).andExpect(redirectedUrl("/"));
 	}
 
 	@Test
@@ -556,7 +554,7 @@ class OnboardingControllerTest {
 			.andExpect(content().string(containsString("記你的借款")))
 			.andExpect(content().string(containsString("怎麼還？")))
 			.andExpect(content().string(containsString(
-					"這是股票質押（已經記在系統裡的股票在第 4 步設定擔保；還沒記的質押股票填在下面）")))
+					"這是股票質押（押給銀行的股票填在下面）")))
 			.andExpect(content().string(containsString("往來帳戶")))
 			.andExpect(content().string(containsString("開辦費、手續費（選填）")))
 			.andExpect(content().string(containsString("儲存這筆借款")))
@@ -706,7 +704,7 @@ class OnboardingControllerTest {
 
 	/**
 	 * 確認畫面每檔一行「質押的股票　00646 3,000 股（2026-07-28，每股 75.15）」；存檔後記成期初持股，
-	 * 第 4 步擔保頁 00646 已勾、擔保 3,000；修改已儲存的借款時不顯示這個表格（只有新增時能記）。
+	 * 借款這一步的已儲存清單寫「擔保 00646 3,000 股」；修改已儲存的借款時不顯示這個表格（只有新增時能記）。
 	 */
 	@Test
 	@WithUserDetails(value = "ob-cy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
@@ -733,11 +731,9 @@ class OnboardingControllerTest {
 		assertThat(jdbc.queryForList("SELECT shares FROM pledge_collateral WHERE loan_id = ?", Long.class, loan))
 			.containsExactly(3000L);
 
-		mvc.perform(get("/welcome/collateral/" + loan).session(session))
-			.andExpect(status().isOk())
-			.andExpect(content().string(matchesPattern("(?s).*value=\"" + stock + "\"[^>]*checked.*")))
-			.andExpect(content().string(containsString("value=\"3000\"")))
-			.andExpect(content().string(containsString("　3,000 股")));
+		// 擔保在借款這一步就設好了（DR-063）：已儲存清單寫出擔保股數
+		mvc.perform(get("/welcome/loans").session(session))
+			.andExpect(content().string(containsString("擔保 00646 3,000 股")));
 
 		mvc.perform(get("/welcome/loans/" + loan + "/edit").session(session))
 			.andExpect(status().isOk())
@@ -1168,8 +1164,8 @@ class OnboardingControllerTest {
 			.with(csrf())).andExpect(redirectedUrl("/welcome/stocks")).andReturn();
 
 		assertThat((String) blocked.getFlashMap().get("notice")).contains("質押擔保")
-			.contains("第 4 步「擔保」")
-			.doesNotContain("資金來源頁");
+			.contains("請先到資金來源頁調整擔保股數")
+			.doesNotContain("第 4 步");
 		assertThat(jdbc.queryForObject("SELECT voided FROM trade WHERE id = ?", Boolean.class, opening)).isFalse();
 	}
 
@@ -1223,22 +1219,6 @@ class OnboardingControllerTest {
 			.andExpect(content().string(not(containsString("已經記了"))));
 	}
 
-	/** 擔保頁：別的質押已經押了這檔時，寫出持有幾股、別的借款押了幾股、還能押幾股。 */
-	@Test
-	@WithUserDetails(value = "ob-cy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
-	void collateralShowsSharesPledgedElsewhere() throws Exception {
-		MockHttpSession session = new MockHttpSession();
-		Pledge p = pledgeWithStocks(session);
-		LocalDate today = LocalDate.now(clock);
-		Long second = saveLoan(session, p.account(), today.minusDays(30), "100000", today.plusDays(300));
-		jdbc.update("INSERT INTO pledge_collateral (user_id, loan_id, stock_id, shares) "
-				+ "SELECT user_id, id, ?, 3000 FROM loan WHERE id = ?", p.stock0050(), p.loan());
-
-		mvc.perform(get("/welcome/collateral/" + second).session(session))
-			.andExpect(content().string(containsString("持有 5,000，其中 3,000 已押給其他借款，還能押 2,000")))
-			.andExpect(content().string(containsString("持有 1,000")));
-	}
-
 	/**
 	 * 完成頁是對帳表：每個帳戶今天的餘額、每筆借款今天的剩餘本金（質押加擔保與維持率）、每檔股票共幾股（其中質押幾股），
 	 * 各有「去改」連回那一步；提醒對照銀行與券商 App。
@@ -1260,7 +1240,7 @@ class OnboardingControllerTest {
 			.andExpect(content().string(containsString("剩餘本金 500,000")))
 			.andExpect(content().string(containsString("擔保 0050 3,000 股")))
 			.andExpect(content().string(containsString("/welcome/loans/" + p.loan() + "/edit")))
-			.andExpect(content().string(containsString("/welcome/collateral/" + p.loan())))
+			.andExpect(content().string(containsString("/funding#loan-" + p.loan())))
 			.andExpect(content().string(containsString("共 5,000 股（其中質押 3,000 股）")))
 			.andExpect(content().string(containsString("共 1,000 股")));
 	}
@@ -1674,30 +1654,20 @@ class OnboardingControllerTest {
 			.andExpect(content().string(containsString("儲存這筆股票")));
 	}
 
-	/** 有沒作廢的質押借款：「股票記完了，下一步」記到擔保那一步，轉到擔保頁（Task 7 才有頁面）。 */
+	/**
+	 * 「股票記完了，下一步」一律到完成頁（DR-063，有質押也一樣），進度不會變成完成（要按「到總覽看看」才算）；
+	 * 打到一半的股票留成草稿。
+	 */
 	@Test
 	@WithUserDetails(value = "ob-cy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
-	void nextGoesToCollateralWhenPledgeExists() throws Exception {
+	void nextGoesToDoneEvenWithPledge() throws Exception {
 		MockHttpSession session = new MockHttpSession();
 		Long account = saveAccount(session, "玉山交割戶", "");
 		LocalDate today = LocalDate.now(clock);
 		saveLoan(session, account, today.minusDays(60), "500000", today.plusDays(300));
 		setStep("STOCKS");
 
-		mvc.perform(post("/welcome/stocks/go").param("to", "next").param("stockCode", "0050").session(session)
-			.with(csrf()))
-			.andExpect(redirectedUrl("/welcome/collateral"));
-		assertThat(step()).isEqualTo("COLLATERAL");
-	}
-
-	/** 沒有質押借款：直接到完成頁，進度不會變成完成（要按「到總覽看看」才算）。 */
-	@Test
-	@WithUserDetails(value = "ob-cy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
-	void nextGoesToDoneWithoutPledge() throws Exception {
-		MockHttpSession session = new MockHttpSession();
-		setStep("STOCKS");
-
-		mvc.perform(post("/welcome/stocks/go").param("to", "next").param("stockCode", "0050").session(session)
+		mvc.perform(post("/welcome/stocks/go").param("to", "done").param("stockCode", "0050").session(session)
 			.with(csrf()))
 			.andExpect(redirectedUrl("/welcome/done"));
 		assertThat(step()).isEqualTo("STOCKS");
@@ -1705,152 +1675,9 @@ class OnboardingControllerTest {
 			.andExpect(content().string(containsString("value=\"0050\"")));
 	}
 
-	// ---------- 擔保這一步與完成頁（Task 7） ----------
+	// ---------- 完成頁；引導沒有擔保這一步（DR-063） ----------
 
-	private static final String COLLATERAL_HINT = "不知道就用預設值，之後可以在資金來源頁改。";
-
-	/** 進擔保那一步轉到第一筆還沒設定擔保的質押；畫面照樣稿：持股清單（預設全部勾、全部股數）、門檻 150／130。 */
-	@Test
-	@WithUserDetails(value = "ob-cy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
-	void collateralEntryAndPage() throws Exception {
-		MockHttpSession session = new MockHttpSession();
-		Pledge p = pledgeWithStocks(session);
-
-		mvc.perform(get("/welcome/collateral").session(session))
-			.andExpect(redirectedUrl("/welcome/collateral/" + p.loan()));
-		assertThat(step()).isEqualTo("COLLATERAL");
-		mvc.perform(get("/welcome/collateral/" + p.loan()).session(session))
-			.andExpect(status().isOk())
-			.andExpect(content().string(containsString("「玉山質押」押了哪些股票？")))
-			.andExpect(content().string(containsString("持有 5,000")))
-			.andExpect(content().string(containsString("持有 1,000")))
-			.andExpect(content().string(containsString("維持率提醒線（%）")))
-			.andExpect(content().string(containsString("value=\"150\"")))
-			.andExpect(content().string(containsString("value=\"130\"")))
-			.andExpect(content().string(containsString(COLLATERAL_HINT)))
-			.andExpect(content().string(containsString("儲存擔保股票")))
-			.andExpect(content().string(containsString("之後再設定")))
-			.andExpect(content().string(containsString("下一步：完成 →")))
-			.andExpect(content().string(matchesPattern("(?s).*value=\"" + p.stock0050() + "\"[^>]*checked.*")));
-	}
-
-	/** 預覽列出要存的內容、欄位鎖住；確認儲存才存，存好顯示「已儲存」；預設門檻不寫 RateSetting。 */
-	@Test
-	@WithUserDetails(value = "ob-cy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
-	void collateralPreviewThenSave() throws Exception {
-		MockHttpSession session = new MockHttpSession();
-		Pledge p = pledgeWithStocks(session);
-
-		MvcResult preview = mvc.perform(collateralPost(p.loan(), "preview", p, "3000", false).session(session))
-			.andExpect(status().isOk())
-			.andExpect(content().string(containsString("確認要儲存這筆擔保股票嗎？")))
-			.andExpect(content().string(containsString("<fieldset class=\"step-fields\" disabled")))
-			.andReturn();
-		assertThat(rows(preview)).containsExactly(new ConfirmRow("0050 元大台灣50", "3,000 股"),
-				new ConfirmRow("提醒線（%）", "150"), new ConfirmRow("追繳線（%）", "130"));
-		assertThat(collateralCount()).isZero();
-		String token = (String) preview.getModelAndView().getModel().get("formToken");
-
-		mvc.perform(post("/welcome/collateral/" + p.loan() + "/save").param("formToken", token).session(session)
-			.with(csrf()))
-			.andExpect(redirectedUrl("/welcome/collateral/" + p.loan()));
-		mvc.perform(post("/welcome/collateral/" + p.loan() + "/save").param("formToken", token).session(session)
-			.with(csrf()))
-			.andExpect(redirectedUrl("/welcome/collateral/" + p.loan()));
-
-		assertThat(jdbc.queryForList("SELECT shares FROM pledge_collateral WHERE loan_id = ?", Long.class, p.loan()))
-			.containsExactly(3000L);
-		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM rate_setting WHERE loan_id = ? AND kind LIKE "
-				+ "'MAINTENANCE%'", Integer.class, p.loan())).isZero();
-		mvc.perform(get("/welcome/collateral/" + p.loan()).session(session))
-			.andExpect(content().string(containsString("已儲存")))
-			.andExpect(content().string(containsString("0050 元大台灣50　3,000 股")));
-	}
-
-	/** 擔保股數超過持股：不能存，訊息和資金來源頁一樣；打的字還在。 */
-	@Test
-	@WithUserDetails(value = "ob-cy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
-	void collateralOverHoldingsRejected() throws Exception {
-		MockHttpSession session = new MockHttpSession();
-		Pledge p = pledgeWithStocks(session);
-
-		MvcResult preview = mvc.perform(collateralPost(p.loan(), "preview", p, "5001", false).session(session))
-			.andExpect(status().isOk())
-			.andExpect(content().string(containsString("還有欄位沒填好，不能儲存")))
-			.andExpect(content().string(containsString("value=\"5001\"")))
-			.andReturn();
-		MvcResult funding = mvc.perform(post("/funding/" + p.loan() + "/collateral").param("stockCode", "0050")
-			.param("shares", "5001").with(csrf())).andReturn();
-
-		assertThat(errors(preview)).containsExactly((String) funding.getFlashMap().get("message"));
-		assertThat(errors(preview)).containsExactly("擔保股數不能超過持有股數（5,000 股）");
-		assertThat(collateralCount()).isZero();
-	}
-
-	/** 別人的借款、自己的信貸都沒有擔保頁（404），也不能預覽、存檔、留草稿。 */
-	@Test
-	@WithUserDetails(value = "ob-cy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
-	void collateralOfOthersLoanIsNotFound() throws Exception {
-		if (!users.existsByUsername("ob-dan")) {
-			users.save(AppUser.create("ob-dan", encoder.encode("password123"), "ob-dan", Role.USER,
-					LocalDateTime.now(clock)));
-		}
-		Long dan = users.findByUsername("ob-dan").orElseThrow().getId();
-		jdbc.update("INSERT INTO cash_account (user_id, name, type, institution, created_at) "
-				+ "VALUES (?, '別人的戶', 'SETTLEMENT', '元大證券', NOW())", dan);
-		Long danAccount = jdbc.queryForObject("SELECT id FROM cash_account WHERE name = '別人的戶'", Long.class);
-		LocalDate today = LocalDate.now(clock);
-		jdbc.update("INSERT INTO loan (user_id, name, loan_type, repayment_method, bank, original_amount, origin, "
-				+ "start_date, start_principal, pay_account_id, pay_day, posting_from, created_at) VALUES (?, '別人的質押', "
-				+ "'PLEDGE', 'INTEREST_ONLY', '銀行', 1000, 'EXISTING', ?, 1000, ?, 25, ?, NOW())", dan, today,
-				danAccount, today.withDayOfMonth(1));
-		Long other = jdbc.queryForObject("SELECT MAX(id) FROM loan", Long.class);
-
-		mvc.perform(get("/welcome/collateral/" + other)).andExpect(status().isNotFound());
-		mvc.perform(post("/welcome/collateral/" + other + "/preview").param("warnPercent", "150").with(csrf()))
-			.andExpect(status().isNotFound());
-		mvc.perform(post("/welcome/collateral/" + other + "/save").param("formToken", "x").with(csrf()))
-			.andExpect(status().isNotFound());
-		mvc.perform(post("/welcome/collateral/" + other + "/go").param("to", "next").with(csrf()))
-			.andExpect(status().isNotFound());
-		assertThat(collateralCount()).isZero();
-	}
-
-	/**
-	 * 兩筆質押：下一步、之後再設定 → 下一筆，最後一筆 → 完成頁；上一步 → 上一筆，第一筆 → 股票。
-	 * 完成頁的上一步是最後一個擔保頁。打到一半的內容存成草稿，回來還在。
-	 */
-	@Test
-	@WithUserDetails(value = "ob-cy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
-	void collateralNavigationAndDraft() throws Exception {
-		MockHttpSession session = new MockHttpSession();
-		Pledge p = pledgeWithStocks(session);
-		LocalDate today = LocalDate.now(clock);
-		Long second = saveLoan(session, p.account(), today.minusDays(30), "200000", today.plusDays(200));
-		String first = "/welcome/collateral/" + p.loan();
-
-		mvc.perform(collateralPost(p.loan(), "go", p, "1234", false).param("to", "next").session(session))
-			.andExpect(redirectedUrl("/welcome/collateral/" + second));
-		mvc.perform(get(first).session(session))
-			.andExpect(content().string(containsString("value=\"1234\"")))
-			.andExpect(content().string(containsString("下一步：下一筆質押 →")));
-		mvc.perform(get("/welcome/collateral/" + second).session(session))
-			.andExpect(content().string(containsString("「玉山質押」押了哪些股票？")))
-			.andExpect(content().string(containsString("下一步：完成 →")));
-		mvc.perform(post("/welcome/collateral/" + second + "/go").param("to", "later").session(session).with(csrf()))
-			.andExpect(redirectedUrl("/welcome/done"));
-		mvc.perform(post("/welcome/collateral/" + second + "/go").param("to", "back").session(session).with(csrf()))
-			.andExpect(redirectedUrl(first));
-		mvc.perform(post(first + "/go").param("to", "back").session(session).with(csrf()))
-			.andExpect(redirectedUrl("/welcome/stocks"));
-		mvc.perform(post(first + "/go").param("to", "https://evil.example").session(session).with(csrf()))
-			.andExpect(redirectedUrl(first));
-		mvc.perform(get("/welcome/done").session(session))
-			.andExpect(content().string(containsString("href=\"/welcome/collateral/" + second + "\"")));
-		assertThat(collateralCount()).isZero();
-	}
-
-	/** 完成頁：帳戶、借款、股票的數字；沒設定擔保時步驟列的「4 擔保」是略過；「到總覽看看」標成完成回總覽。 */
+	/** 完成頁：帳戶、借款、股票的數字；步驟列只有四步，「4 完成」是目前這一步；「到總覽看看」標成完成回總覽。 */
 	@Test
 	@WithUserDetails(value = "ob-cy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
 	void donePageCountsAndFinishes() throws Exception {
@@ -1861,7 +1688,9 @@ class OnboardingControllerTest {
 		MvcResult done = mvc.perform(get("/welcome/done").session(session))
 			.andExpect(status().isOk())
 			.andExpect(content().string(containsString("完成了")))
-			.andExpect(content().string(matchesPattern("(?s).*class=\"done skipped\">4 擔保.*")))
+			.andExpect(content().string(containsString("class=\"now\">4 完成")))
+			.andExpect(content().string(not(containsString("擔保</li>"))))
+			.andExpect(content().string(containsString("href=\"/welcome/stocks\"")))
 			.andReturn();
 		assertThat(done.getModelAndView().getModel().get("summary"))
 			.isEqualTo(new com.sideproject.stockledger.dto.OnboardingSummary(2, 1, 2));
@@ -1871,44 +1700,35 @@ class OnboardingControllerTest {
 		mvc.perform(get("/welcome/collateral")).andExpect(redirectedUrl("/"));
 	}
 
+	/** 舊的擔保頁網址（書籤）轉到完成頁；進度停在 COLLATERAL 的帳號登入後也到完成頁。 */
+	@Test
+	@WithUserDetails(value = "ob-cy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void oldCollateralStepGoesToDone() throws Exception {
+		setStep("COLLATERAL");
+
+		mvc.perform(get("/")).andExpect(redirectedUrl("/welcome/done"));
+		mvc.perform(get("/welcome/collateral")).andExpect(redirectedUrl("/welcome/done"));
+		mvc.perform(get("/welcome/collateral/1")).andExpect(redirectedUrl("/welcome/done"));
+		mvc.perform(get("/welcome/done")).andExpect(status().isOk());
+		assertThat(step()).isEqualTo("COLLATERAL");
+	}
+
+	/** 借款這一步的質押股票表格上方說明：押出去的填這裡，券商 App 看得到的到下一步記。 */
+	@Test
+	@WithUserDetails(value = "ob-cy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void loanStepExplainsWhereStocksGo() throws Exception {
+		MockHttpSession session = new MockHttpSession();
+		saveAccount(session, "玉山交割戶", "");
+		mvc.perform(get("/welcome/loans/form").session(session));
+
+		mvc.perform(get("/welcome/loans").session(session))
+			.andExpect(content().string(containsString("券商 App 看不到、已經押給銀行的股票填這裡；看得到的到下一步「股票」記。")))
+			.andExpect(content().string(not(containsString("「擔保」那一步"))));
+	}
+
 	// ---------- 全分支審查後補的（final review） ----------
 
 	private static final String ALREADY_SUBMITTED = OnboardingController.ALREADY_SUBMITTED;
-
-	/** 第二筆質押押同一批股票：第一筆照預設全押，第二筆的預設是 0、不勾，照預設按儲存可以過。 */
-	@Test
-	@WithUserDetails(value = "ob-cy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
-	void secondPledgeDefaultsToAvailableShares() throws Exception {
-		MockHttpSession session = new MockHttpSession();
-		Pledge p = pledgeWithStocks(session);
-		LocalDate today = LocalDate.now(clock);
-		Long second = saveLoan(session, p.account(), today.minusDays(30), "200000", today.plusDays(200));
-		mvc.perform(get("/welcome/collateral/" + p.loan()).session(session))
-			.andExpect(content().string(matchesPattern("(?s).*value=\"" + p.stock0050() + "\"[^>]*checked.*")))
-			.andExpect(content().string(containsString("value=\"5000\"")));
-		String token = (String) mvc.perform(collateralPost(p.loan(), "preview", p, "5000", true).session(session))
-			.andReturn().getModelAndView().getModel().get("formToken");
-		mvc.perform(post("/welcome/collateral/" + p.loan() + "/save").param("formToken", token).session(session)
-			.with(csrf()))
-			.andExpect(redirectedUrl("/welcome/collateral/" + p.loan()));
-
-		mvc.perform(get("/welcome/collateral/" + second).session(session))
-			.andExpect(status().isOk())
-			.andExpect(content().string(not(matchesPattern("(?s).*value=\"" + p.stock0050() + "\"[^>]*checked.*"))))
-			.andExpect(content().string(not(matchesPattern("(?s).*value=\"" + p.stock0056() + "\"[^>]*checked.*"))))
-			.andExpect(content().string(not(containsString("value=\"5000\""))));
-		MvcResult preview = mvc.perform(post("/welcome/collateral/" + second + "/preview")
-			.param("collateral[0].shares", "0")
-			.param("collateral[1].shares", "0")
-			.param("warnPercent", "150")
-			.param("callPercent", "130")
-			.session(session)
-			.with(csrf()))
-			.andExpect(status().isOk())
-			.andExpect(content().string(containsString("確認要儲存這筆擔保股票嗎？")))
-			.andReturn();
-		assertThat(errors(preview)).isEmpty();
-	}
 
 	/** 別人的借款、股票：修改、預覽、存檔、確定修改都是 404，什麼都不改。 */
 	@Test
@@ -1987,9 +1807,6 @@ class OnboardingControllerTest {
 			.andExpect(flash().attribute("notice", ALREADY_SUBMITTED));
 		mvc.perform(post("/welcome/stocks/" + trade + "/save").param("formToken", "x").session(session)
 			.with(csrf())).andExpect(flash().attribute("notice", ALREADY_SUBMITTED));
-		mvc.perform(post("/welcome/collateral/" + p.loan() + "/save").session(session).with(csrf()))
-			.andExpect(redirectedUrl("/welcome/collateral/" + p.loan()))
-			.andExpect(flash().attribute("notice", ALREADY_SUBMITTED));
 		mvc.perform(get("/welcome/stocks").session(session).flashAttr("notice", ALREADY_SUBMITTED))
 			.andExpect(content().string(containsString(ALREADY_SUBMITTED)));
 
@@ -2149,23 +1966,6 @@ class OnboardingControllerTest {
 		setStep("STOCKS");
 		return new Pledge(account, loan, jdbc.queryForObject("SELECT id FROM stock WHERE code = '0050'", Long.class),
 				jdbc.queryForObject("SELECT id FROM stock WHERE code = '0056'", Long.class));
-	}
-
-	/** 擔保頁的表單：勾 0050（股數 shares0050），0056 沒勾（checked0056 為 true 時也勾、全部股數）；門檻用預設值。 */
-	private MockHttpServletRequestBuilder collateralPost(Long loan, String action, Pledge p, String shares0050,
-			boolean checked0056) {
-		MockHttpServletRequestBuilder b = post("/welcome/collateral/" + loan + "/" + action)
-			.param("collateral[0].stockId", p.stock0050().toString())
-			.param("collateral[0].shares", shares0050)
-			.param("collateral[1].shares", "1000")
-			.param("warnPercent", "150")
-			.param("callPercent", "130")
-			.with(csrf());
-		return checked0056 ? b.param("collateral[1].stockId", p.stock0056().toString()) : b;
-	}
-
-	private int collateralCount() {
-		return jdbc.queryForObject("SELECT COUNT(*) FROM pledge_collateral", Integer.class);
 	}
 
 	private void addStocks() {

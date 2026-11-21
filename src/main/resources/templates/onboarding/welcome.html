@@ -14,7 +14,7 @@
 		<div class="wizard">
 			<ol th:replace="~{onboarding/layout :: stepper(${stepNumber})}"></ol>
 			<h1 tabindex="-1" autofocus>歡迎，我們一步一步把資料放進來</h1>
-			<p class="muted">照這個順序記：先建帳戶，再記借款，再記股票，最後設定質押的擔保股票。每一筆都要按「儲存」並確認才會記下來；「下一步」只是換頁。每一步都可以略過，中途離開下次會從這裡接著做。</p>
+			<p class="muted">照這個順序記：先建帳戶，再記借款（質押出去的股票在借款這一步一起記），再記券商 App 看得到的股票。每一筆都要按「儲存」並確認才會記下來；「下一步」只是換頁。每一步都可以略過，中途離開下次會從這裡接著做。</p>
 			<div class="form-actions">
 				<a class="btn btn-primary" th:href="@{/welcome/accounts}">開始</a>
 				<form th:action="@{/welcome/skip}" method="post">

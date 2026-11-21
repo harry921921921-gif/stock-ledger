@@ -26,9 +26,6 @@ import com.sideproject.stockledger.calculator.LoanShareAllocationCalculator;
 import com.sideproject.stockledger.dto.AccountInput;
 import com.sideproject.stockledger.dto.AllocationLine;
 import com.sideproject.stockledger.dto.CashAccountForm;
-import com.sideproject.stockledger.dto.CollateralForm;
-import com.sideproject.stockledger.dto.CollateralPage;
-import com.sideproject.stockledger.dto.CollateralPick;
 import com.sideproject.stockledger.dto.ConfirmRow;
 import com.sideproject.stockledger.dto.DoneCheck;
 import com.sideproject.stockledger.dto.LoanCard;
@@ -124,7 +121,7 @@ public class OnboardingService {
 		return !done() && session.getAttribute(LEFT_ATTRIBUTE + currentUser.id()) == null;
 	}
 
-	/** 每一步的網址（{@link OnboardingStep#url}）；擔保那一步由 controller 再轉到第一筆需要的質押。 */
+	/** 每一步的網址（{@link OnboardingStep#url}）。 */
 	public String urlOf(OnboardingStep step) {
 		return step.url();
 	}
@@ -168,7 +165,8 @@ public class OnboardingService {
 				if (c.maintenancePercent() != null) {
 					value.append("　維持率 ").append(c.maintenancePercent().toPlainString()).append("%");
 				}
-				links.add(new DoneCheck.Link("改擔保", COLLATERAL_URL + c.id()));
+				// 引導沒有擔保這一步了（DR-063）：擔保股數到資金來源頁那張借款卡片改
+				links.add(new DoneCheck.Link("改擔保", "/funding#loan-" + c.id()));
 				if (!c.collateralReleased()) {
 					c.collateral().forEach(l -> pledgedByCode.merge(l.code(), l.shares(), Long::sum));
 				}
@@ -380,7 +378,7 @@ public class OnboardingService {
 	/**
 	 * 借款這一步的「儲存」（預覽與確認儲存共用）：先看格式（綁定錯誤，訊息用 messages.properties），
 	 * 都過了才跑 LoanService 的檢查（和正式的新增借款同一段，訊息一樣）；沒有錯誤時附上確認區塊的提醒。
-	 * 引導裡不勾現有持股當擔保（現有持股在第 4 步「擔保」設定，設計文件 3）：表單帶來的擔保持股、維持率門檻一律拿掉。
+	 * 引導裡不勾現有持股當擔保（質押出去的股票用 newPledges 記，DR-063）：表單帶來的擔保持股、維持率門檻一律拿掉。
 	 * 「還沒記在系統裡的質押股票」（newPledges）新增時保留，和資金來源頁走同一段檢查（設計文件 2026-11-04-pledged-stocks 4.1）；
 	 * 修改已儲存的借款（id 不是 null）不支援，一律拿掉（LoanService.edit 不處理）。
 	 * 修改時也用新增的檢查：引導裡的借款都是新寫法的新撥款，修改才會遇到的規則（例如借款改小不夠付股票）存檔時由 edit 再擋。
@@ -536,17 +534,8 @@ public class OnboardingService {
 	@Transactional
 	public void voidStock(Long id) {
 		requireMyStock(id);
-		try {
-			trades.voidTrade(id, VOID_REASON);
-		}
-		catch (TradeValidationException ex) {
-			// 人在引導裡：被擔保擋下時指到第 4 步，不叫使用者跳去資金來源頁（2026-11-19 審查）
-			String msg = ex.getMessage();
-			throw msg != null && msg.endsWith(TradeService.COLLATERAL_FIX_HINT)
-					? new TradeValidationException(msg.substring(0, msg.length() - TradeService.COLLATERAL_FIX_HINT.length())
-							+ "請先到第 4 步「擔保」把那筆借款的擔保股數改小")
-					: ex;
-		}
+		// 被擔保擋下時訊息照股票頁「請先到資金來源頁調整擔保股數」：引導沒有擔保這一步了（DR-063）
+		trades.voidTrade(id, VOID_REASON);
 	}
 
 	/** 已儲存清單上這一筆的文字（作廢確認畫面與訊息用）；別人的、不存在或已作廢的 → 404。 */
@@ -1081,219 +1070,6 @@ public class OnboardingService {
 	@Transactional(readOnly = true)
 	public List<CashAccount> settlementAccounts() {
 		return accounts.listMine().stream().filter(a -> a.getType() == CashAccountType.SETTLEMENT).toList();
-	}
-
-	/**
-	 * 「股票記完了，下一步」要去哪裡：有沒作廢的股票質押 → 記到擔保那一步，到擔保頁（由擔保頁轉到第一筆需要的質押）；
-	 * 沒有 → 完成頁（進度不變成完成，按「到總覽看看」才算）。
-	 */
-	@Transactional
-	public String afterStocks() {
-		boolean pledged = loans.listMine().stream().anyMatch(l -> l.getType() == LoanType.PLEDGE);
-		if (!pledged) {
-			return "/welcome/done";
-		}
-		reach(OnboardingStep.COLLATERAL);
-		return urlOf(OnboardingStep.COLLATERAL);
-	}
-
-	// ---------- 擔保這一步（設計文件 3、4、7a-3、7a-4） ----------
-	// 每筆沒作廢的股票質押一頁（照借款 id 的順序）。擔保股票的規則與訊息都在 LoanService（setCollateral／setThresholds），
-	// 這裡只決定要呼叫哪些、順序與畫面要的資料。
-
-	private static final String COLLATERAL_URL = "/welcome/collateral/";
-
-	/** 擔保頁的內容；別人的、不存在、已作廢或不是質押的借款 → 404。持股照股票代號排。 */
-	@Transactional(readOnly = true)
-	public CollateralPage collateralPage(Long loanId) {
-		Loan loan = requireMyPledge(loanId);
-		Map<Long, Long> pledged = loans.collateralOf(loanId);
-		Map<Long, Long> elsewhere = loans.collateralOfOtherLoans(loanId);
-		List<CollateralPage.Row> rows = trades.holdingValues()
-			.stream()
-			.sorted(Comparator.comparing(TradeService.HoldingValue::code))
-			.map(h -> {
-				long other = elsewhere.getOrDefault(h.stockId(), 0L);
-				long available = Math.max(0, h.shares() - other);
-				String note = "持有 " + money.plain(BigDecimal.valueOf(h.shares()));
-				if (other > 0) {
-					note += "，其中 " + money.plain(BigDecimal.valueOf(other)) + " 已押給其他借款，還能押 "
-							+ money.plain(BigDecimal.valueOf(available));
-				}
-				return new CollateralPage.Row(h.stockId(), h.code(), h.label(), h.shares(), pledged.get(h.stockId()),
-						available, note);
-			})
-			.toList();
-		List<String> saved = rows.stream()
-			.filter(r -> r.pledged() != null)
-			.map(r -> r.label() + "　" + money.plain(BigDecimal.valueOf(r.pledged())) + " 股")
-			.toList();
-		LoanService.Thresholds thresholds = loans.thresholdsOf(loanId);
-		boolean last = pledges().stream().noneMatch(id -> id > loanId);
-		return new CollateralPage(loanId, loan.getName(), rows, thresholds.warnPercent(), thresholds.callPercent(),
-				saved, last ? "下一步：完成 →" : "下一步：下一筆質押 →");
-	}
-
-	/**
-	 * 擔保頁表單的預設內容（第 i 列對應持股清單第 i 列）。預設股數是還能押的股數（持股扣掉其他沒作廢的質押已押的，
-	 * 審查決定：第二筆質押押同一批股票時，預設全部持股會一按儲存就超過）。
-	 * 這筆質押還沒有擔保股票 → 還能押的大於 0 就勾（設計文件 3「全部勾」）；
-	 * 已經有 → 照存的勾與股數，沒擔保的那幾檔不勾。門檻是目前生效的值。
-	 */
-	@Transactional(readOnly = true)
-	public CollateralForm collateralForm(Long loanId) {
-		CollateralPage page = collateralPage(loanId);
-		boolean none = page.saved().isEmpty();
-		List<CollateralPick> picks = page.rows()
-			.stream()
-			.map(r -> {
-				if (r.pledged() != null) {
-					return new CollateralPick(r.stockId(), r.pledged());
-				}
-				boolean check = none && r.available() > 0;
-				return new CollateralPick(check ? r.stockId() : null, r.available());
-			})
-			.toList();
-		return new CollateralForm(picks, page.warnPercent(), page.callPercent());
-	}
-
-	/**
-	 * 擔保頁的「儲存」（預覽與確認儲存共用）：先看格式（綁定錯誤，訊息用 messages.properties），都過了才跑
-	 * LoanService 的檢查（和資金來源頁同一段，訊息一樣）：每一檔勾了的股數、提醒線與追繳線。
-	 * 不加交易，理由同 {@link #accountErrors}。
-	 */
-	public List<String> checkCollateral(Long loanId, CollateralForm form, Errors formErrors) {
-		CollateralPage page = collateralPage(loanId);
-		List<String> errors = new ArrayList<>(messagesOf(formErrors, List.of()));
-		if (!errors.isEmpty() || form == null) {
-			return errors;
-		}
-		Map<Long, Long> picks = picked(page, form.collateral());
-		for (CollateralPage.Row row : page.rows()) {
-			if (picks.containsKey(row.stockId())) {
-				try {
-					loans.validateCollateral(loanId, row.code(), picks.get(row.stockId()));
-				}
-				catch (LoanValidationException ex) {
-					errors.add(ex.getMessage());
-				}
-			}
-		}
-		try {
-			loans.validateThresholds(loanId, form.warnPercent(), form.callPercent());
-		}
-		catch (LoanValidationException ex) {
-			errors.add(ex.getMessage());
-		}
-		return errors.stream().distinct().toList();
-	}
-
-	/**
-	 * 儲存這筆質押的擔保股票與門檻，全部在同一個交易：有一檔不合規則就全部不存。
-	 * 持股清單上每一檔都呼叫 {@link LoanService#setCollateral}（沒勾＝0，拿掉）；
-	 * 門檻只有和目前生效的值不同才呼叫 {@link LoanService#setThresholds}（每呼叫一次就多一個 RateSetting 版本，設計文件 7a-4）。
-	 * 不在持股清單上的股票 id（被改過的參數）不理。
-	 */
-	@Transactional
-	public void saveCollateral(Long loanId, List<CollateralPick> picks, BigDecimal warn, BigDecimal call) {
-		CollateralPage page = collateralPage(loanId);
-		Map<Long, Long> chosen = picked(page, picks);
-		for (CollateralPage.Row row : page.rows()) {
-			loans.setCollateral(loanId, row.code(), chosen.getOrDefault(row.stockId(), 0L));
-		}
-		boolean same = warn != null && call != null && warn.compareTo(page.warnPercent()) == 0
-				&& call.compareTo(page.callPercent()) == 0;
-		if (!same) {
-			loans.setThresholds(loanId, warn, call);
-		}
-	}
-
-	/** 勾了的持股：股票 id → 股數（股數沒填是 null，由 LoanService 回「請輸入擔保股數」）。只認持股清單上的股票。 */
-	private static Map<Long, Long> picked(CollateralPage page, List<CollateralPick> picks) {
-		Map<Long, Long> chosen = new java.util.HashMap<>();
-		picks.stream()
-			.filter(Objects::nonNull)
-			.filter(p -> p.stockId() != null)
-			.filter(p -> page.rows().stream().anyMatch(r -> r.stockId().equals(p.stockId())))
-			.forEach(p -> chosen.put(p.stockId(), p.shares()));
-		return chosen;
-	}
-
-	/** 確認區塊：勾了的每一檔「0050 元大台灣50」→「3,000 股」，沒勾任何一檔列「擔保股票（沒填）」，再列兩個門檻。 */
-	@Transactional(readOnly = true)
-	public List<ConfirmRow> rowsFor(Long loanId, CollateralForm form) {
-		CollateralPage page = collateralPage(loanId);
-		Map<Long, Long> chosen = picked(page, form.collateral());
-		List<ConfirmRow> rows = new ArrayList<>();
-		page.rows()
-			.stream()
-			.filter(r -> chosen.containsKey(r.stockId()))
-			.forEach(r -> rows.add(new ConfirmRow(r.label(), chosen.get(r.stockId()) == null ? ""
-					: money.plain(BigDecimal.valueOf(chosen.get(r.stockId()))) + " 股")));
-		if (rows.isEmpty()) {
-			rows.add(new ConfirmRow("擔保股票", ""));
-		}
-		rows.add(new ConfirmRow("提醒線（%）", decimal(form.warnPercent())));
-		rows.add(new ConfirmRow("追繳線（%）", decimal(form.callPercent())));
-		return rows;
-	}
-
-	/** 進擔保那一步（設計文件 7a-3）：第一筆還沒設定擔保股票的質押；都設定過就第一筆；沒有質押就到完成頁。 */
-	@Transactional(readOnly = true)
-	public String collateralEntryUrl() {
-		Optional<Long> loan = nextPledgeNeedingCollateral(null).or(() -> pledges().stream().findFirst());
-		return loan.map(id -> COLLATERAL_URL + id).orElse("/welcome/done");
-	}
-
-	/** afterLoanId 之後（null ＝ 從頭）第一筆還沒有任何擔保股票的質押。 */
-	@Transactional(readOnly = true)
-	public Optional<Long> nextPledgeNeedingCollateral(Long afterLoanId) {
-		return pledges().stream()
-			.filter(id -> afterLoanId == null || id > afterLoanId)
-			.filter(id -> loans.collateralOf(id).isEmpty())
-			.findFirst();
-	}
-
-	/** 擔保頁的「下一步」「之後再設定」：下一筆質押，最後一筆之後到完成頁。 */
-	@Transactional(readOnly = true)
-	public String collateralNextUrl(Long loanId) {
-		requireMyPledge(loanId);
-		return pledges().stream().filter(id -> id > loanId).findFirst().map(id -> COLLATERAL_URL + id)
-			.orElse("/welcome/done");
-	}
-
-	/** 擔保頁的「上一步」（設計文件 4）：上一筆質押，第一筆回股票。 */
-	@Transactional(readOnly = true)
-	public String collateralBackUrl(Long loanId) {
-		requireMyPledge(loanId);
-		return pledges().stream().filter(id -> id < loanId).reduce((a, b) -> b).map(id -> COLLATERAL_URL + id)
-			.orElse(urlOf(OnboardingStep.STOCKS));
-	}
-
-	/** 完成頁的「上一步」（設計文件 4）：最後一個擔保頁，沒有質押就回股票。 */
-	@Transactional(readOnly = true)
-	public String doneBackUrl() {
-		return pledges().stream().reduce((a, b) -> b).map(id -> COLLATERAL_URL + id)
-			.orElse(urlOf(OnboardingStep.STOCKS));
-	}
-
-	/** 步驟列的「4 擔保」算略過：沒有質押，或有質押還沒設定擔保股票（按了「之後再設定」）。不用另外記，由資料推得。 */
-	@Transactional(readOnly = true)
-	public boolean collateralSkipped() {
-		return pledges().isEmpty() || nextPledgeNeedingCollateral(null).isPresent();
-	}
-
-	/** 自己沒作廢的股票質押 id，照借款 id。 */
-	private List<Long> pledges() {
-		return loans.listMine().stream().filter(l -> l.getType() == LoanType.PLEDGE).map(Loan::getId).toList();
-	}
-
-	private Loan requireMyPledge(Long loanId) {
-		return loans.listMine()
-			.stream()
-			.filter(l -> l.getId().equals(loanId) && l.getType() == LoanType.PLEDGE)
-			.findFirst()
-			.orElseThrow(() -> new NotFoundException("找不到這筆質押"));
 	}
 
 	// ---------- 確認區塊（設計文件 3.2）：欄位名稱照樣稿，內容轉成畫面看得懂的文字；沒填是空字串 ----------

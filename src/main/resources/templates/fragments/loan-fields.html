@@ -8,15 +8,15 @@
 	要的 model：repaymentMethods、myAccounts；資金來源頁另外要 myHoldings（擔保股票）、maxNewPledges。
 
 	newLoanFields(wizard)
-	  wizard＝true（引導）：文字照引導樣稿（「怎麼還？」），股票質押勾選框旁說明「已經記在系統裡的股票在第 4 步設定擔保；
-	  還沒記的質押股票填在下面」；不放「從持股勾選」的擔保股票與維持率門檻（第 4 步設定），「還沒記在系統裡的質押股票」
+	  wizard＝true（引導）：文字照引導樣稿（「怎麼還？」），股票質押勾選框旁說明「押給銀行的股票填在下面」（DR-063）；
+	  不放「從持股勾選」的擔保股票與維持率門檻（引導沒有擔保這一步，擔保都用「還沒記在系統裡的質押股票」），「還沒記在系統裡的質押股票」
 	  由 onboarding/loans.html 另外放 newPledges；欄位不加 required（沒填的由伺服器列在「還有欄位沒填好」裡）。
 
 	newPledges(pledgeUrl, wizard)
 	  「還沒記在系統裡的質押股票」表格（設計文件 2026-11-04-pledged-stocks 4.1）。「＋ 再加一檔」「拿掉」「帶入收盤價」
 	  都是 formaction 按鈕，把整個表單送到 pledgeUrl（?action=add｜remove&index=i｜prices），伺服器改好再畫回來，
 	  不用 JavaScript。價格旁的說明（priceNote）由 LoanService.fillPrices 填，不送回伺服器。
-	  wizard＝true（引導的借款這一步）：已經記在系統裡的持股在第 4 步「擔保」勾選，最後一句說明跟著換。
+	  wizard＝true（引導的借款這一步）：上方多一句「券商 App 看不到的填這裡、看得到的到下一步」，最後那句「上面的持股清單」不顯示（DR-063）。
 -->
 <th:block th:fragment="newLoanFields(wizard)">
 	<input type="hidden" name="origin" value="NEW">
@@ -35,7 +35,7 @@
 	</div>
 
 	<label class="checkbox-line"><input type="checkbox" name="pledge" value="true"
-			th:checked="*{type?.name() == 'PLEDGE'}"> <th:block th:text="${wizard} ? '這是股票質押（已經記在系統裡的股票在第 4 步設定擔保；還沒記的質押股票填在下面）'
+			th:checked="*{type?.name() == 'PLEDGE'}"> <th:block th:text="${wizard} ? '這是股票質押（押給銀行的股票填在下面）'
 			: '這是股票質押（要設定擔保股票、看維持率）'">這是股票質押（要設定擔保股票、看維持率）</th:block></label>
 
 	<label for="startDate">撥款日</label>
@@ -121,6 +121,8 @@
 <th:block th:fragment="newPledges(pledgeUrl, wizard)">
 	<p class="label-text">還沒記在系統裡的質押股票</p>
 	<p class="muted">質押後股票會從券商 App 的庫存消失，但還是你的資產。不記得成本就用質押那天的收盤價，報酬率會從那天開始算。</p>
+	<!-- 引導沒有擔保這一步（DR-063）：押出去的全部在這裡記，庫存看得到的到股票那一步，兩邊不重疊 -->
+	<p class="muted pledge-hint" th:if="${wizard}">券商 App 看不到、已經押給銀行的股票填這裡；看得到的到下一步「股票」記。</p>
 	<!-- 至少畫一列空白欄位：沒勾股票質押送出過（列被拿掉）之後再勾，也要直接看到欄位，不能只剩「＋ 再加一檔」 -->
 	<table class="table collateral-table pledge-rows">
 		<thead><tr><th>股票代號</th><th class="num">股數</th><th>質押日期</th><th class="num">價格（每股）</th><th></th></tr></thead>
@@ -156,7 +158,7 @@
 				th:formaction="@{${pledgeUrl}(action='prices')}">帶入那天收盤價（價格空白的列）</button>
 	</div>
 	<p class="muted">存檔時每一列記成一筆期初持股（日期＝質押日期、平均成本＝價格，不扣任何帳戶的錢），並設成這筆借款的擔保股票；同一檔在不同日期質押的，各填一列。<th:block
-			th:text="${wizard} ? '已經記在系統裡的股票，記完股票後在「擔保」那一步勾選。' : '已經記在系統裡的股票請在上面的持股清單勾選。'">已經記在系統裡的股票請在上面的持股清單勾選。</th:block></p>
+			th:text="${wizard} ? '' : '已經記在系統裡的股票請在上面的持股清單勾選。'">已經記在系統裡的股票請在上面的持股清單勾選。</th:block></p>
 </th:block>
 </body>
 </html>
