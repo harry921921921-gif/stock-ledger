@@ -42,6 +42,7 @@ import com.sideproject.stockledger.dto.LoanCard;
 import com.sideproject.stockledger.dto.LoanEditResult;
 import com.sideproject.stockledger.dto.LoanForm;
 import com.sideproject.stockledger.dto.LoanHoldingLine;
+import com.sideproject.stockledger.dto.LoanPreview;
 import com.sideproject.stockledger.dto.LoanPurchaseLine;
 import com.sideproject.stockledger.dto.NewPledgeLine;
 import com.sideproject.stockledger.dto.TradeForm;
@@ -801,6 +802,39 @@ public class LoanService {
 		SettlePreview preview = applySettle(id, form);
 		TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
 		return preview;
+	}
+
+	/**
+	 * 引導借款確認畫面的「系統算出來的數字」（DR-064）：在一個交易裡照表單真的新增（id 為 null）或修改這筆借款
+	 * （補記到今天的期數、設好擔保股票），用資金來源頁同一段程式（{@link #fundingView}）算出這筆的卡片，然後回滾，
+	 * 什麼都不留下。做法與限制同 {@link #previewSettle}：確認畫面和存好後的資金來源頁一模一樣，流水號會跳號；
+	 * 只能在沒有交易的地方呼叫。表單不合規則時照樣丟例外（由呼叫的一方決定不顯示）。
+	 */
+	@Transactional
+	public LoanPreview previewLoan(Long id, LoanForm form) {
+		if (!TransactionAspectSupport.currentTransactionStatus().isNewTransaction()) {
+			throw new IllegalStateException("previewLoan 會回滾整個交易，只能在沒有交易的地方呼叫（例如 Controller）");
+		}
+		TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+		Long loanId = id;
+		if (id == null) {
+			loanId = create(form).getId();
+		}
+		else {
+			edit(id, form, true); // 確認畫面只是試算：借款改小不夠付股票時，照「確定修改」的結果算
+		}
+		Long target = loanId;
+		LoanCard card = fundingView().loans().stream().filter(c -> c.id().equals(target)).findFirst().orElseThrow();
+		Loan loan = findForUpdate(target);
+		if (loan.getRepaymentMethod() != RepaymentMethod.MONTHLY_FIXED) {
+			return new LoanPreview(card, null, null, null, null);
+		}
+		LocalDate today = today();
+		List<Installment> all = InstallmentCalculator.schedule(facts.read(loan).installmentInput());
+		int posted = (int) all.stream().filter(i -> !i.dueDate().isAfter(today)).count();
+		Optional<Installment> next = all.stream().filter(i -> i.dueDate().isAfter(today)).findFirst();
+		return new LoanPreview(card, all.size(), posted, next.map(Installment::principal).orElse(null),
+				next.map(Installment::interest).orElse(null));
 	}
 
 	/**

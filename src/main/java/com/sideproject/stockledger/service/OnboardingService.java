@@ -15,6 +15,8 @@ import java.util.stream.Collectors;
 
 import jakarta.servlet.http.HttpSession;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.MessageSource;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.stereotype.Service;
@@ -26,9 +28,12 @@ import com.sideproject.stockledger.calculator.LoanShareAllocationCalculator;
 import com.sideproject.stockledger.dto.AccountInput;
 import com.sideproject.stockledger.dto.AllocationLine;
 import com.sideproject.stockledger.dto.CashAccountForm;
+import com.sideproject.stockledger.dto.CollateralLine;
 import com.sideproject.stockledger.dto.ConfirmRow;
 import com.sideproject.stockledger.dto.DoneCheck;
 import com.sideproject.stockledger.dto.LoanCard;
+import com.sideproject.stockledger.dto.LoanFigures;
+import com.sideproject.stockledger.dto.LoanPreview;
 import com.sideproject.stockledger.dto.LoanEditResult;
 import com.sideproject.stockledger.dto.LoanForm;
 import com.sideproject.stockledger.dto.LoanInput;
@@ -60,6 +65,8 @@ import com.sideproject.stockledger.security.CurrentUser;
  */
 @Service
 public class OnboardingService {
+
+	private static final Logger log = LoggerFactory.getLogger(OnboardingService.class);
 
 	private final AppUserRepository users;
 	private final CurrentUser currentUser;
@@ -1081,6 +1088,86 @@ public class OnboardingService {
 				new ConfirmRow("銀行或券商", form.institution()),
 				new ConfirmRow("現在的餘額", opening == null ? "" : amount(opening.amount())),
 				new ConfirmRow("餘額日期", opening == null ? "" : date(opening.date())));
+	}
+
+	/**
+	 * 借款確認畫面的「照這些資料，系統算出來的數字」（DR-064）。數字由 {@link LoanService#previewLoan} 試算
+	 * （真的存一次再回滾，和資金來源頁同一段程式），這裡只轉成畫面上的文字。試算失敗（表單不合規則等）回空的，
+	 * 畫面就不顯示這一塊：確認區塊本身已經會列出錯誤。
+	 * 不加交易：previewLoan 要自己開一個新的交易才能回滾。
+	 */
+	public LoanFigures loanFigures(Long id, LoanForm form) {
+		LoanPreview p;
+		try {
+			p = loans.previewLoan(id, form);
+		}
+		catch (RuntimeException ex) {
+			log.debug("借款試算失敗，確認畫面不顯示系統算出來的數字：{}", ex.getMessage());
+			return LoanFigures.none();
+		}
+		LoanCard c = p.card();
+		List<ConfirmRow> rows = new ArrayList<>();
+		List<String> warnings = new ArrayList<>();
+		if (c.paidOff()) {
+			rows.add(new ConfirmRow("到今天", "已還清"));
+		}
+		else if (p.totalPeriods() != null) { // 每月固定還款
+			rows.add(new ConfirmRow("到今天已扣", p.postedPeriods() + " 期（共 " + p.totalPeriods() + " 期）"));
+			rows.add(new ConfirmRow("到今天剩餘本金", money.plain(c.remaining())));
+			rows.add(new ConfirmRow("下次扣款", c.nextDue() == null ? "已經扣完"
+					: c.nextDue() + "　" + money.plain(c.nextAmount()) + "（本金 " + money.plain(p.nextPrincipal())
+							+ "、利息 " + money.plain(p.nextInterest()) + "）"));
+		}
+		else {
+			rows.add(new ConfirmRow("到今天剩餘本金", money.plain(c.remaining())));
+			if (c.accruedInterest() != null) { // 到期一次還本金＋利息
+				rows.add(new ConfirmRow("到今天應計利息", money.plain(c.accruedInterest())));
+			}
+			else if (c.nextDue() != null) { // 每月繳息到期還本
+				rows.add(new ConfirmRow("下次繳息（估計）", c.nextDue() + "　" + money.plain(c.nextAmount())));
+			}
+			if (c.amountAtDue() != null) {
+				String label = c.accruedInterest() != null ? "到期要還（估計，本金＋利息）" : "到期還本";
+				rows.add(new ConfirmRow(label, c.dueDate() + "　" + money.plain(c.amountAtDue()) + dueText(c.daysToDue())));
+			}
+		}
+		if (c.pledge()) {
+			pledgeFigures(c, rows, warnings);
+		}
+		return new LoanFigures(rows, warnings);
+	}
+
+	private static String dueText(Integer days) {
+		if (days == null) {
+			return "";
+		}
+		return days >= 0 ? "（還有 " + days + " 天）" : "（已經過期 " + (-days) + " 天）";
+	}
+
+	/** 質押：每檔擔保股票的市值（還沒有收盤價寫「股價未更新」）與維持率；低於提醒線或追繳線加紅字提醒。 */
+	private void pledgeFigures(LoanCard c, List<ConfirmRow> rows, List<String> warnings) {
+		if (c.collateral().isEmpty()) {
+			rows.add(new ConfirmRow("維持率", "還沒有擔保股票，算不出來"));
+			return;
+		}
+		for (CollateralLine l : c.collateral()) {
+			rows.add(new ConfirmRow("擔保 " + l.label(), money.plain(BigDecimal.valueOf(l.shares())) + " 股　"
+					+ (l.marketValue() == null ? "股價未更新" : "市值 " + money.plain(l.marketValue()))));
+		}
+		String lines = "（提醒線 " + decimal(c.warnPercent()) + "%、追繳線 " + decimal(c.callPercent()) + "%）";
+		if (c.maintenancePercent() == null) {
+			rows.add(new ConfirmRow("維持率", "股價未更新，算不出來" + lines));
+			return;
+		}
+		rows.add(new ConfirmRow("維持率", c.maintenancePercent().toPlainString() + "%" + lines));
+		if ("CALL".equals(c.maintenanceLevel())) {
+			warnings.add("維持率 " + c.maintenancePercent().toPlainString() + "% 低於追繳線 " + decimal(c.callPercent())
+					+ "%，請和券商 App 對照");
+		}
+		else if ("WARN".equals(c.maintenanceLevel())) {
+			warnings.add("維持率 " + c.maintenancePercent().toPlainString() + "% 低於提醒線 " + decimal(c.warnPercent())
+					+ "%，請和券商 App 對照");
+		}
 	}
 
 	/** 借款：只列這個還款方式用得到的欄位（和表單上顯示的欄位一致）。 */

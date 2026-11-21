@@ -6,6 +6,7 @@
 	確認畫面不是 JavaScript 彈出視窗，規則只有伺服器一份。按鈕和 token 用 form="step-form" 送出頁面上同一個表單。
 
 	confirm(what, rows, warnings, errors, saveUrl, backUrl, token)
+	  model 另外有 figures（LoanFigures，借款這一步才有，DR-064）時，在欄位清單下面列「系統算出來的數字」
 	  what：「確認要儲存這筆○○嗎？」的○○（帳戶、借款、股票、擔保股票；修改已儲存的資料時傳「修改」）
 	  rows：List<ConfirmRow>，value 空字串顯示「（沒填）」
 	  warnings：List<String> 提醒（紅底，不擋存檔），例如到期日已經過了
@@ -38,6 +39,18 @@
 			</th:block>
 			<dd th:each="w : ${warnings}" class="confirm-warn" th:text="${w}">到期日已經過了</dd>
 		</dl>
+		<!-- 借款這一步才有（DR-064）：model 的 figures（LoanFigures）由 OnboardingService.loanFigures 試算好 -->
+		<section class="confirm-figures" th:if="${figures != null and !figures.empty}" aria-labelledby="figures-title">
+			<h3 id="figures-title">照這些資料，系統算出來的數字</h3>
+			<p class="muted">請對照銀行／券商 App，對不上就按「回去修改」。</p>
+			<dl class="confirm-list">
+				<th:block th:each="row : ${figures.rows}">
+					<dt th:text="${row.label}">到今天剩餘本金</dt>
+					<dd th:text="${row.value}">368,906</dd>
+				</th:block>
+				<dd th:each="w : ${figures.warnings}" class="confirm-warn" th:text="${w}">維持率低於提醒線</dd>
+			</dl>
+		</section>
 		<input type="hidden" form="step-form" name="formToken" th:if="${token != null}" th:value="${token}">
 		<div class="dialog-actions">
 			<button type="submit" form="step-form" class="btn btn-link" th:formaction="@{${backUrl}}" formnovalidate

@@ -263,6 +263,8 @@ input[type="date"], input[type="number"], input[type="month"] { width: 100%; pad
 .confirm-list dd.confirm-warn { grid-column: 1 / -1; font-weight: 400; }
 .confirm-errors { list-style: none; padding: 0; margin: 12px 0 20px; }
 .confirm-warn { background: var(--error-bg); color: var(--error-text); padding: 8px 12px; border-radius: var(--radius); margin: 8px 0 0; }
+.confirm-figures { border-top: 1px solid var(--border); padding-top: 12px; }
+.confirm-figures h3 { margin: 0 0 4px; font-size: 16px; }
 .dialog-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 /* 引導：已儲存清單（每一筆旁邊有「修改」）、修改中的提示、兩欄並排、確認時鎖住的欄位（樣稿 onboarding.html） */
 .added { margin: 0 0 16px; padding: 10px 12px; background: var(--success-bg); color: var(--success-text); border-radius: var(--radius); }

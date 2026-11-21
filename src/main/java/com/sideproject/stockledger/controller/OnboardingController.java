@@ -533,6 +533,8 @@ public class OnboardingController {
 		List<ConfirmRow> rows = input.ok() ? onboarding.rowsFor(input.form()) : List.of();
 		showConfirm(model, LOANS, id == null ? "借款" : "修改", rows, input.warnings(), input.errors(),
 				loanUrl(id) + "/save", token);
+		// 照這些資料，系統算出來的數字（DR-064）：確認區塊 onboarding/confirm 有 figures 才顯示
+		model.addAttribute("figures", input.ok() ? onboarding.loanFigures(id, input.form()) : null);
 		return loansPage(model, id);
 	}
 

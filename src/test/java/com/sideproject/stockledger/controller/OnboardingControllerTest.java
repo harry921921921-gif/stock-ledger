@@ -1713,6 +1713,49 @@ class OnboardingControllerTest {
 		assertThat(step()).isEqualTo("COLLATERAL");
 	}
 
+	/**
+	 * 借款的確認畫面在欄位清單下面列「照這些資料，系統算出來的數字」（DR-064）；試算不留下任何資料。
+	 * 修改已儲存的借款也一樣：照改過的內容算，資料庫還是原本的。
+	 */
+	@Test
+	@WithUserDetails(value = "ob-cy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void loanConfirmShowsComputedFigures() throws Exception {
+		MockHttpSession session = new MockHttpSession();
+		Long account = saveAccount(session, "玉山交割戶", "");
+		LocalDate today = LocalDate.now(clock);
+
+		mvc.perform(loanPost("/welcome/loans/preview", account, today.minusDays(100), "300000", today.plusDays(265))
+			.session(session))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString("照這些資料，系統算出來的數字")))
+			.andExpect(content().string(containsString("請對照銀行／券商 App，對不上就按「回去修改」。")))
+			.andExpect(content().string(containsString("到今天應計利息")))
+			.andExpect(content().string(containsString("307,500（還有 265 天）")))
+			.andExpect(content().string(containsString("還沒有擔保股票，算不出來")));
+		assertThat(loanCount()).isZero();
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM cash_movement WHERE loan_id IS NOT NULL", Integer.class))
+			.isZero();
+
+		Long loan = saveLoan(session, account, today.minusDays(100), "300000", today.plusDays(265));
+		mvc.perform(loanPost("/welcome/loans/" + loan + "/preview", account, today.minusDays(100), "200000",
+				today.plusDays(265)).session(session))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString("照這些資料，系統算出來的數字")))
+			.andExpect(content().string(containsString("205,000（還有 265 天）")));
+		assertThat(disbursement(loan)).isEqualByComparingTo("300000");
+		assertThat(loanCount()).isEqualTo(1);
+	}
+
+	/** 帳戶、股票的確認畫面沒有這一塊。 */
+	@Test
+	@WithUserDetails(value = "ob-cy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void accountConfirmHasNoComputedFigures() throws Exception {
+		mvc.perform(accountPost("/welcome/accounts/preview", "玉山交割戶", ""))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString("確認要儲存這筆帳戶嗎？")))
+			.andExpect(content().string(not(containsString("系統算出來的數字"))));
+	}
+
 	/** 借款這一步的質押股票表格上方說明：押出去的填這裡，券商 App 看得到的到下一步記。 */
 	@Test
 	@WithUserDetails(value = "ob-cy", setupBefore = TestExecutionEvent.TEST_EXECUTION)

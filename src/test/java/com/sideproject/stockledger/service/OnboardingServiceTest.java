@@ -23,11 +23,15 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 
 import com.sideproject.stockledger.TestcontainersConfig;
+import com.sideproject.stockledger.calculator.InstallmentCalculator;
 import com.sideproject.stockledger.dto.CashAccountForm;
 import com.sideproject.stockledger.dto.CashMovementForm;
 import com.sideproject.stockledger.dto.ConfirmRow;
 import com.sideproject.stockledger.dto.DoneCheck;
+import com.sideproject.stockledger.dto.LoanCard;
+import com.sideproject.stockledger.dto.LoanFigures;
 import com.sideproject.stockledger.dto.LoanForm;
+import com.sideproject.stockledger.dto.NewPledgeLine;
 import com.sideproject.stockledger.dto.OnboardingSummary;
 import com.sideproject.stockledger.dto.OpeningForm;
 import com.sideproject.stockledger.dto.SavedRow;
@@ -62,6 +66,9 @@ class OnboardingServiceTest {
 
 	@Autowired
 	private LoanService loans;
+
+	@Autowired
+	private MoneyFormatter money;
 
 	@Autowired
 	private CashMovementService movements;
@@ -378,6 +385,96 @@ class OnboardingServiceTest {
 		// DR-057：清單寫出餘額，沒設定初始現金餘額寫「沒填餘額」
 		assertThat(service.savedAccounts()).containsExactly(new SavedRow(bank, "台銀活存（銀行活存）　沒填餘額"),
 				new SavedRow(settlement, "玉山交割戶（證券交割戶）　沒填餘額"));
+	}
+
+	// ---------- 借款確認畫面：系統算出來的數字（DR-064） ----------
+
+	/**
+	 * 每月固定還款：試算列出已扣幾期、剩餘本金、下次扣款（本金、利息），而且什麼都沒留下；
+	 * 真的存檔後，資金來源頁的數字和試算的一樣。
+	 */
+	@Test
+	void loanFiguresForMonthlyFixedMatchSavedLoanAndLeaveNothing() {
+		Long account = accounts.create(new CashAccountForm("台銀活存", CashAccountType.BANK_DEMAND, "台銀")).getId();
+		LocalDate today = LocalDate.now(clock);
+		LoanForm form = new LoanForm("土銀信貸", LoanType.CREDIT, "土地銀行", LoanOrigin.NEW, null,
+				today.minusMonths(8), new BigDecimal("400000"), new BigDecimal("2.145"), null, account,
+				26, 84, null, null, RepaymentMethod.MONTHLY_FIXED, new BigDecimal("5133"), null,
+				List.of(), null, null);
+
+		LoanFigures figures = service.loanFigures(null, form);
+
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM loan", Integer.class)).isZero();
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM cash_movement WHERE loan_id IS NOT NULL", Integer.class))
+			.isZero();
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM rate_setting WHERE loan_id IS NOT NULL", Integer.class))
+			.isZero();
+		assertThat(figures.warnings()).isEmpty();
+		assertThat(figures.rows()).extracting(ConfirmRow::label)
+			.containsExactly("到今天已扣", "到今天剩餘本金", "下次扣款");
+
+		service.addLoan(form);
+		LoanCard card = loans.fundingView().loans().get(0);
+		int posted = jdbc.queryForObject("SELECT COUNT(*) FROM cash_movement WHERE type = 'LOAN_PRINCIPAL'",
+				Integer.class);
+		assertThat(posted).isPositive();
+		assertThat(figures.rows()).containsExactly(new ConfirmRow("到今天已扣", posted + " 期（共 84 期）"),
+				new ConfirmRow("到今天剩餘本金", money.plain(card.remaining())),
+				new ConfirmRow("下次扣款", card.nextDue() + "　5,133（本金 "
+						+ money.plain(new BigDecimal("5133").subtract(InstallmentCalculator
+							.monthlyInterest(card.remaining(), new BigDecimal("0.02145"))))
+						+ "、利息 " + money.plain(InstallmentCalculator.monthlyInterest(card.remaining(),
+								new BigDecimal("0.02145")))
+						+ "）"));
+	}
+
+	/**
+	 * 到期一次還本金＋利息的股票質押（擔保用「還沒記在系統裡的質押股票」記）：列剩餘本金、應計利息、到期要還，
+	 * 每檔擔保股票的市值與維持率；低於提醒線有紅字提醒。沒有收盤價的那檔寫「股價未更新」。
+	 */
+	@Test
+	void loanFiguresForPledgeShowCollateralAndMaintenance() {
+		Long account = accounts.create(new CashAccountForm("玉山交割戶", CashAccountType.SETTLEMENT, "玉山證券")).getId();
+		jdbc.update("INSERT INTO stock (code, name, kind, dividends_per_year, updated_at) VALUES ('0050', '元大台灣50', "
+				+ "'ETF', 2, NOW())");
+		jdbc.update("INSERT INTO stock (code, name, kind, dividends_per_year, updated_at) VALUES ('0056', '元大高股息', "
+				+ "'ETF', 4, NOW())");
+		LocalDate today = LocalDate.now(clock);
+		jdbc.update("INSERT INTO stock_price (stock_id, trade_date, close_price) SELECT id, ?, 70 FROM stock "
+				+ "WHERE code = '0050'", today.minusDays(1));
+		LocalDate start = today.minusDays(100);
+		LoanForm form = new LoanForm("玉山質押", LoanType.PLEDGE, "玉山銀行", LoanOrigin.NEW, null, start,
+				new BigDecimal("300000"), new BigDecimal("2.5"), null, account, null, null, null, today.plusDays(265),
+				RepaymentMethod.BULLET, null, null, List.of(), null, null,
+				List.of(new NewPledgeLine("0050", 5000L, start, new BigDecimal("60"), null),
+						new NewPledgeLine("0056", 1000L, start, new BigDecimal("30"), null)));
+
+		LoanFigures figures = service.loanFigures(null, form);
+
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM loan", Integer.class)).isZero();
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade", Integer.class)).isZero();
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pledge_collateral", Integer.class)).isZero();
+		// 300,000 × 2.5% × 100 天 ÷ 365 ＝ 2,054.79 → 無條件進位 2,055；到期 365 天 ＝ 7,500
+		assertThat(figures.rows()).containsExactly(new ConfirmRow("到今天剩餘本金", "300,000"),
+				new ConfirmRow("到今天應計利息", "2,055"),
+				new ConfirmRow("到期要還（估計，本金＋利息）", today.plusDays(265) + "　307,500（還有 265 天）"),
+				new ConfirmRow("擔保 0050 元大台灣50", "5,000 股　市值 350,000"),
+				new ConfirmRow("擔保 0056 元大高股息", "1,000 股　股價未更新"),
+				new ConfirmRow("維持率", "116.67%（提醒線 150%、追繳線 130%）"));
+		assertThat(figures.warnings()).containsExactly("維持率 116.67% 低於追繳線 130%，請和券商 App 對照");
+	}
+
+	/** 表單不合規則（沒填借款金額）：試算不出來就不顯示，也不留下任何資料。 */
+	@Test
+	void loanFiguresEmptyWhenFormInvalid() {
+		Long account = accounts.create(new CashAccountForm("台銀活存", CashAccountType.BANK_DEMAND, "台銀")).getId();
+		LocalDate today = LocalDate.now(clock);
+		LoanForm form = new LoanForm("土銀信貸", LoanType.CREDIT, "土地銀行", LoanOrigin.NEW, null,
+				today.minusMonths(2), null, new BigDecimal("2.145"), null, account, 26, 84, null, null,
+				RepaymentMethod.MONTHLY_FIXED, new BigDecimal("5133"), null, List.of(), null, null);
+
+		assertThat(service.loanFigures(null, form).isEmpty()).isTrue();
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM loan", Integer.class)).isZero();
 	}
 
 	// ---------- 引導沒有擔保這一步（DR-063） ----------
