@@ -1,6 +1,7 @@
 package com.sideproject.stockledger.repository;
 
 import java.util.List;
+import java.util.Optional;
 
 import org.springframework.data.repository.Repository;
 
@@ -12,5 +13,8 @@ public interface PriceUpdateLogRepository extends Repository<PriceUpdateLog, Lon
 	PriceUpdateLog save(PriceUpdateLog log);
 
 	List<PriceUpdateLog> findTop10ByOrderByRunAtDescIdDesc();
+
+	/** 某一種最近的一筆（15:00 補抓看除權息上次有沒有失敗，DR-071）。 */
+	Optional<PriceUpdateLog> findFirstByKindOrderByRunAtDescIdDesc(String kind);
 
 }

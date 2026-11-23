@@ -80,6 +80,61 @@ class MarketDataServiceTest {
 		assertThat(scheduled.zone()).isEqualTo("Asia/Taipei");
 	}
 
+	/** 15:00 補抓只在週一到週五（DR-071）。 */
+	@Test
+	void retryOnlyWeekdaysAt1500() throws Exception {
+		org.springframework.scheduling.annotation.Scheduled scheduled = MarketDataService.class.getMethod("retry")
+			.getAnnotation(org.springframework.scheduling.annotation.Scheduled.class);
+
+		assertThat(scheduled.cron()).isEqualTo("0 0 15 * * MON-FRI");
+		assertThat(scheduled.zone()).isEqualTo("Asia/Taipei");
+	}
+
+	/** 上市已經有今天的收盤價就不重抓；上櫃還沒有就補抓；除權息上次成功就不重抓（DR-071）。 */
+	@Test
+	void retrySkipsMarketThatAlreadyHasToday() {
+		MarketDataService at1500 = serviceAt("2026-10-21T15:00:00+08:00");
+		service.refreshPrices();
+		service.refreshDividends();
+		twse.tpexDaily = TwseParserTest.TPEX_DAILY.replace("20261119", "20261021");
+
+		at1500.retryMissing();
+
+		assertThat(logCount("PRICES")).isEqualTo(1);
+		assertThat(logCount("DIVIDENDS")).isEqualTo(1);
+		assertThat(logCount("TPEX_PRICES")).isEqualTo(1);
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM stock_price p JOIN stock s ON s.id = p.stock_id "
+				+ "WHERE s.code = '009815' AND p.trade_date = '2026-10-21'", Integer.class)).isEqualTo(1);
+	}
+
+	/** 14:10 抓失敗：15:00 上市收盤價與除權息都重抓（DR-071）。 */
+	@Test
+	void retryRefetchesAfterFailure() {
+		MarketDataService at1500 = serviceAt("2026-10-21T15:00:00+08:00");
+		twse.failure = new IllegalStateException("連不上");
+		service.refreshPrices();
+		service.refreshDividends();
+		twse.failure = null;
+
+		at1500.retryMissing();
+
+		assertThat(logCount("PRICES")).isEqualTo(2);
+		assertThat(logCount("DIVIDENDS")).isEqualTo(2);
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM stock_price p JOIN stock s ON s.id = p.stock_id "
+				+ "WHERE s.code = '2330' AND p.trade_date = '2026-10-21'", Integer.class)).isEqualTo(1);
+	}
+
+	private MarketDataService serviceAt(String instant) {
+		return new MarketDataService(twse, stockRepository, priceRepository, dividendRepository, logRepository, outer,
+				java.time.Clock.fixed(java.time.OffsetDateTime.parse(instant).toInstant(),
+						java.time.ZoneId.of("Asia/Taipei")),
+				false);
+	}
+
+	private int logCount(String kind) {
+		return jdbc.queryForObject("SELECT COUNT(*) FROM price_update_log WHERE kind = ?", Integer.class, kind);
+	}
+
 	/** 啟動時只在股票清單是空的（新安裝）才抓；已經有股票就不抓（DR-070）。 */
 	@Test
 	void startupFetchesOnlyWhenNoStocks() {

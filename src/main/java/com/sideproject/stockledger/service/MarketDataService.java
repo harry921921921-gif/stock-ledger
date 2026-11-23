@@ -35,7 +35,7 @@ import com.sideproject.stockledger.repository.StockPriceRepository;
 import com.sideproject.stockledger.repository.StockRepository;
 
 /**
- * 證交所與櫃買中心的股價與除權息（spec 7.1、DR-004、DR-024、DR-070）：週一到週五 14:10 抓一次；啟動時只在股票清單是空的才抓。
+ * 證交所與櫃買中心的股價與除權息（spec 7.1、DR-004、DR-024、DR-070）：週一到週五 14:10 抓一次，15:00 補抓沒拿到今天收盤價的那一邊（DR-071）；啟動時只在股票清單是空的才抓。
  * 股價與除權息只從這裡來，不由 AI 抓價或猜數字（CLAUDE.md）。共用資料，沒有 user_id。
  * 抓不到（網路、格式）只寫紀錄、不丟例外，下次排程再試。
  */
@@ -88,6 +88,42 @@ public class MarketDataService {
 		if (enabled) {
 			refreshAll();
 		}
+	}
+
+	/** 15:00 補抓（DR-071）：14:10 沒拿到今天收盤價（失敗或還沒公布）的那一邊再抓一次。 */
+	@Scheduled(cron = "0 0 15 * * MON-FRI", zone = "Asia/Taipei")
+	public void retry() {
+		if (enabled) {
+			retryMissing();
+		}
+	}
+
+	/**
+	 * 上市、上櫃分開判斷：那一邊還沒有今天的收盤價才重抓；除權息只在最近一次抓取不是成功時重抓。
+	 * 已經拿到的不重抓，所以一天最多多抓一次；平日國定假日兩邊都沒有新資料，不會寫入。
+	 */
+	public void retryMissing() {
+		LocalDate today = LocalDate.now(clock);
+		if (!hasPriceOn(StockMarket.TWSE, today)) {
+			refreshPrices();
+		}
+		if (lastNotOk(PriceUpdateLog.DIVIDENDS)) {
+			refreshDividends();
+		}
+		if (!hasPriceOn(StockMarket.TPEX, today)) {
+			refreshTpexPrices();
+		}
+		if (lastNotOk(PriceUpdateLog.TPEX_DIVIDENDS)) {
+			refreshTpexDividends();
+		}
+	}
+
+	private boolean hasPriceOn(StockMarket market, LocalDate day) {
+		return prices.findLatestTradeDateOf(market).filter(d -> !d.isBefore(day)).isPresent();
+	}
+
+	private boolean lastNotOk(String kind) {
+		return logs.findFirstByKindOrderByRunAtDescIdDesc(kind).map(l -> !OK.equals(l.getResult())).orElse(true);
 	}
 
 	/** 證交所和櫃買中心依序抓；各自寫紀錄，一邊失敗不影響另一邊（DR-049）。 */
