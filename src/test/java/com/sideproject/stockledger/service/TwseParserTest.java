@@ -11,12 +11,16 @@ import org.junit.jupiter.api.Test;
 /** 解析證交所 OpenAPI 的回應（格式依 2026-10-23 實際抓到的資料）。 */
 class TwseParserTest {
 
+	/** 證交所網站「每日收盤行情」MI_INDEX（DR-070，格式依 2026-11-23 實際抓到的資料；前面還有指數等其他表）。 */
 	static final String DAILY = """
-			[
-			{"Date":"1151021","Code":"0056","Name":"元大高股息","TradeVolume":"54408829","TradeValue":"3184917786","OpeningPrice":"58.15","HighestPrice":"58.75","LowestPrice":"58.15","ClosingPrice":"58.75","Change":"1.3000","Transaction":"34359"},
-			{"Date":"1151021","Code":"2330","Name":"台積電","TradeVolume":"27095005","TradeValue":"65515856247","OpeningPrice":"2425.00","HighestPrice":"2435.00","LowestPrice":"2400.00","ClosingPrice":"2,420.00","Change":"15.0000","Transaction":"101401"},
-			{"Date":"1151021","Code":"9999","Name":"沒成交","TradeVolume":"0","TradeValue":"0","OpeningPrice":"","HighestPrice":"","LowestPrice":"","ClosingPrice":"--","Change":"0","Transaction":"0"}
-			]
+			{"tables":[
+			{"title":"115年10月21日 價格指數(臺灣證券交易所)","fields":["指數","收盤指數"],"data":[["發行量加權股價指數","36,033.29"]]},
+			{"title":"115年10月21日 每日收盤行情(全部(不含權證、牛熊證、可展延牛熊證))","fields":["證券代號","證券名稱","成交股數","成交筆數","成交金額","開盤價","最高價","最低價","收盤價","漲跌(+/-)","漲跌價差","最後揭示買價","最後揭示買量","最後揭示賣價","最後揭示賣量","本益比"],"data":[
+			["0056","元大高股息","54,408,829","34,359","3,184,917,786","58.15","58.75","58.15","58.75","<p style= color:red>+</p>","1.30","58.70","10","58.75","20","0.00"],
+			["2330","台積電","27,095,005","101,401","65,515,856,247","2,425.00","2,435.00","2,400.00","2,420.00","<p style= color:red>+</p>","15.00","2,415.00","5","2,420.00","9","20.36"],
+			["9999","沒成交","0","0","0","--","--","--","--","<p> </p>","0.00","7.61","3","7.69","10","0.00"]
+			]}],
+			"params":{"response":"json","type":"ALLBUT0999","date":"20261021"},"stat":"OK","date":"20261021"}
 			""";
 
 	static final String MONTHLY = """
@@ -91,19 +95,37 @@ class TwseParserTest {
 			.isInstanceOf(IllegalArgumentException.class);
 	}
 
+	/** 每日收盤行情 stat 不是 OK、或沒有「每日收盤行情」那張表：丟例外，呼叫端記失敗紀錄（DR-070）。 */
+	@Test
+	void dailyQuotesNotOkOrMissingTableThrows() {
+		assertThatThrownBy(() -> TwseParser.parseDailyQuotes("{\"stat\":\"很抱歉，沒有符合條件的資料!\"}"))
+			.isInstanceOf(IllegalArgumentException.class)
+			.hasMessageContaining("很抱歉");
+		assertThatThrownBy(() -> TwseParser.parseDailyQuotes(
+				"{\"stat\":\"OK\",\"date\":\"20261021\",\"tables\":[{\"title\":\"價格指數\",\"data\":[]}]}"))
+			.isInstanceOf(IllegalArgumentException.class)
+			.hasMessageContaining("每日收盤行情");
+	}
+
 
 	// ---------- 上櫃（櫃買中心 OpenAPI，DR-049） ----------
 
-	/** tpex_mainboard_daily_close_quotes（欄位照 2026-11-19 實際回應）：009815、00411A、一般股票 6488；權證 70 開頭、5 碼數字不收。 */
+	/**
+	 * 櫃買中心網站「上櫃股票每日收盤行情」（DR-070，格式照 2026-11-23 實際回應）：009815、00411A、一般股票 6488；
+	 * 權證 70 開頭、5 碼數字、ETN（020 開頭）、特別股（8349A）不收。
+	 */
 	static final String TPEX_DAILY = """
-			[
-			{"Date":"1151119","SecuritiesCompanyCode":"009815","CompanyName":"大華美國MAG7+","Close":"11.02","Change":"+0.05"},
-			{"Date":"1151119","SecuritiesCompanyCode":"00411A","CompanyName":"主動統一前沿科技","Close":"8.63"},
-			{"Date":"1151119","SecuritiesCompanyCode":"6488","CompanyName":"環球晶","Close":"1,050.00"},
-			{"Date":"1151119","SecuritiesCompanyCode":"6547","CompanyName":"高端疫苗","Close":"----"},
-			{"Date":"1151119","SecuritiesCompanyCode":"700123","CompanyName":"某權證","Close":"1.20"},
-			{"Date":"1151119","SecuritiesCompanyCode":"65471","CompanyName":"某可轉債","Close":"101.00"}
-			]
+			{"tables":[{"title":"上櫃股票每日收盤行情(不含定價)","date":"115/11/19","category":"所有證券(不含權證、牛熊證)","totalCount":8,
+			"fields":["代號","名稱","收盤 ","漲跌","開盤 ","最高 ","最低"],"data":[
+			["009815","大華美國MAG7+","11.02","+0.05","11.00","11.05","10.98"],
+			["00411A","主動統一前沿科技","8.63","-0.06","8.70","8.70","8.60"],
+			["6488","環球晶","1,050.00","+19.00","1,040.00","1,055.00","1,035.00"],
+			["6547","高端疫苗","----","0.00","----","----","----"],
+			["700123","某權證","1.20","0.00","1.20","1.20","1.20"],
+			["65471","某可轉債","101.00","0.00","101.00","101.00","101.00"],
+			["020001","富邦存股雙十N","20.00","0.00","20.00","20.00","20.00"],
+			["8349A","恒耀甲特","50.00","0.00","50.00","50.00","50.00"]
+			]}],"date":"20261119","flagField":"","stat":"ok"}
 			""";
 
 	/** tpex_exright_prepost（欄位照 2026-11-19 實際回應）。 */
@@ -125,6 +147,15 @@ class TwseParserTest {
 		assertThat(quotes.get(0).close()).isEqualByComparingTo("11.02");
 		assertThat(quotes.get(2).close()).isEqualByComparingTo("1050");
 		assertThat(quotes.get(3).close()).isNull();
+	}
+
+	/** 今天還沒公布或休市：表是空的，回空清單；stat 不是 ok 丟例外（DR-070）。 */
+	@Test
+	void tpexDailyEmptyTableOrNotOk() {
+		assertThat(TwseParser.parseTpexDailyQuotes(
+				"{\"tables\":[{\"title\":\"上櫃股票每日收盤行情\",\"data\":[]}],\"date\":\"20261122\",\"stat\":\"ok\"}")).isEmpty();
+		assertThatThrownBy(() -> TwseParser.parseTpexDailyQuotes("{\"stat\":\"error\"}"))
+			.isInstanceOf(IllegalArgumentException.class);
 	}
 
 	@Test

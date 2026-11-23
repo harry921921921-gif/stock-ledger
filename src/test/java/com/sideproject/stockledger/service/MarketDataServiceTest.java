@@ -48,11 +48,55 @@ class MarketDataServiceTest {
 		twse.daily = TwseParserTest.DAILY;
 		twse.dividends = TwseParserTest.DIVIDENDS;
 		twse.failure = null;
-		twse.tpexDaily = "[]";
+		twse.tpexDaily = FakeTwseConfig.FakeTwseClient.TPEX_EMPTY;
 		twse.tpexDividends = "[]";
 		twse.tpexFailure = null;
 		twse.tpexMonthly = "{}";
 		twse.tpexMonthlyCalls = 0;
+	}
+
+	@Autowired
+	private com.sideproject.stockledger.repository.StockRepository stockRepository;
+
+	@Autowired
+	private com.sideproject.stockledger.repository.StockPriceRepository priceRepository;
+
+	@Autowired
+	private com.sideproject.stockledger.repository.DividendRepository dividendRepository;
+
+	@Autowired
+	private com.sideproject.stockledger.repository.PriceUpdateLogRepository logRepository;
+
+	@Autowired
+	private java.time.Clock clock;
+
+	/** 排程只在週一到週五 14:10（DR-070）。 */
+	@Test
+	void scheduledOnlyWeekdaysAt1410() throws Exception {
+		org.springframework.scheduling.annotation.Scheduled scheduled = MarketDataService.class.getMethod("scheduled")
+			.getAnnotation(org.springframework.scheduling.annotation.Scheduled.class);
+
+		assertThat(scheduled.cron()).isEqualTo("0 10 14 * * MON-FRI");
+		assertThat(scheduled.zone()).isEqualTo("Asia/Taipei");
+	}
+
+	/** 啟動時只在股票清單是空的（新安裝）才抓；已經有股票就不抓（DR-070）。 */
+	@Test
+	void startupFetchesOnlyWhenNoStocks() {
+		MarketDataService enabled = new MarketDataService(twse, stockRepository, priceRepository, dividendRepository,
+				logRepository, outer, clock, true);
+
+		enabled.onStartup();
+		Integer logsAfterFirst = jdbc.queryForObject("SELECT COUNT(*) FROM price_update_log", Integer.class);
+		// 收盤行情 3 檔＋除權息預告多 1 檔（00400A）
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM stock", Integer.class)).isEqualTo(4);
+		assertThat(logsAfterFirst).isPositive();
+
+		twse.daily = TwseParserTest.DAILY.replace("元大高股息", "元大台灣高股息");
+		enabled.onStartup();
+
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM price_update_log", Integer.class)).isEqualTo(logsAfterFirst);
+		assertThat(jdbc.queryForObject("SELECT name FROM stock WHERE code = '0056'", String.class)).isEqualTo("元大高股息");
 	}
 
 	@Test
@@ -226,7 +270,7 @@ class MarketDataServiceTest {
 	void tpexDoesNotTakeOverTwseCode() {
 		service.refreshPrices();
 		twse.tpexDaily = """
-				[{"Date":"1151021","SecuritiesCompanyCode":"0056","CompanyName":"假的","Close":"40.00"}]
+				{"tables":[{"title":"上櫃股票每日收盤行情","data":[["0056","假的","40.00"]]}],"date":"20261021","stat":"ok"}
 				""";
 
 		service.refreshTpexPrices();
@@ -241,7 +285,7 @@ class MarketDataServiceTest {
 		service.refreshPrices(); // 上市 2026-10-21
 		assertThat(service.latestPriceDate()).contains(LocalDate.of(2026, 10, 21));
 
-		twse.tpexDaily = TwseParserTest.TPEX_DAILY.replace("1151119", "1151020");
+		twse.tpexDaily = TwseParserTest.TPEX_DAILY.replace("20261119", "20261020");
 		service.refreshTpexPrices();
 
 		assertThat(service.latestPriceDate()).contains(LocalDate.of(2026, 10, 20));

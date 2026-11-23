@@ -3,6 +3,7 @@ package com.sideproject.stockledger.service;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 import java.util.Optional;
 
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -22,12 +23,6 @@ import com.sideproject.stockledger.security.CurrentUser;
  */
 @Service
 public class DataBackupService {
-
-	/**
-	 * 超過幾天沒有成功的備份就提醒（備份每天一次，給一天彈性）。和 AppUser 的登入鎖定一樣是系統規則、不是費率，
-	 * 所以不放 RateSetting。
-	 */
-	static final int BACKUP_STALE_DAYS = 2;
 
 	/** spec 7.2「每年」匯出完整 CSV、「每年」演練還原：超過這麼多天提醒。 */
 	static final int YEARLY_DAYS = 365;
@@ -58,9 +53,11 @@ public class DataBackupService {
 	private DataPage.AdminPart adminPart(LocalDateTime now) {
 		Optional<BackupLog> backup = logs.findFirstByKindAndResultOrderByHappenedAtDescIdDesc(Kind.BACKUP,
 				Result.SUCCESS);
+		// 備份只在平日 14:10 資料有變時才做（DR-069），很多天沒有備份是正常的，所以不看隔了幾天，只看最近一次有沒有失敗
+		List<BackupLog> recent = logs.findTop10ByKindOrderByHappenedAtDescIdDesc(Kind.BACKUP);
 		String backupNotice = backup.isEmpty() ? "還沒有成功的備份紀錄：請確認備份容器有在跑（docker compose logs backup）"
-				: olderThan(backup.get(), now, BACKUP_STALE_DAYS)
-						? "超過 " + BACKUP_STALE_DAYS + " 天沒有成功的備份：請確認備份容器有在跑（docker compose logs backup）"
+				: !recent.isEmpty() && recent.get(0).getResult() == Result.FAILURE
+						? "最近一次備份失敗：請看 docker compose logs backup"
 						: null;
 		Optional<BackupLog> drill = logs.findFirstByKindAndResultOrderByHappenedAtDescIdDesc(Kind.RESTORE_DRILL,
 				Result.SUCCESS);
@@ -69,7 +66,7 @@ public class DataBackupService {
 		return new DataPage.AdminPart(
 				backup.map(b -> b.getHappenedAt().format(TIME) + "　" + b.getFileName()).orElse("還沒有成功的備份紀錄"),
 				backupNotice,
-				logs.findTop10ByKindOrderByHappenedAtDescIdDesc(Kind.BACKUP).stream()
+				recent.stream()
 					.map(b -> new DataPage.Row(b.getHappenedAt().format(TIME),
 							b.getResult() == Result.SUCCESS ? "成功" : "失敗",
 							b.getFileName() == null ? "" : b.getFileName()))

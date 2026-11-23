@@ -20,7 +20,8 @@ public class FakeTwseConfig {
 
 	public static class FakeTwseClient implements TwseClient {
 
-		public String daily = "[]";
+		// 證交所「每日收盤行情」（MI_INDEX，DR-070）：預設是一天沒有任何股票的空表
+		public String daily = "{\"stat\":\"OK\",\"date\":\"20261021\",\"tables\":[{\"title\":\"每日收盤行情\",\"data\":[]}]}";
 		public String dividends = "[]";
 		public RuntimeException failure;
 
@@ -53,7 +54,9 @@ public class FakeTwseConfig {
 		}
 
 		// 櫃買中心（DR-049）：和證交所分開設定，測試一邊失敗不影響另一邊
-		public String tpexDaily = "[]";
+		// 櫃買中心「上櫃股票每日收盤行情」（DR-070）：預設是空表
+		public static final String TPEX_EMPTY = "{\"tables\":[],\"date\":\"20261021\",\"stat\":\"ok\"}";
+		public String tpexDaily = TPEX_EMPTY;
 		public String tpexDividends = "[]";
 		public RuntimeException tpexFailure;
 		public String tpexMonthly = "{}";

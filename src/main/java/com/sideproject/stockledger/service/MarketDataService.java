@@ -35,7 +35,7 @@ import com.sideproject.stockledger.repository.StockPriceRepository;
 import com.sideproject.stockledger.repository.StockRepository;
 
 /**
- * 證交所 OpenAPI 的股價與除權息（spec 7.1、DR-004、DR-011、DR-024）：啟動時抓一次，週一到週五 18:30、21:30 再抓。
+ * 證交所與櫃買中心的股價與除權息（spec 7.1、DR-004、DR-024、DR-070）：週一到週五 14:10 抓一次；啟動時只在股票清單是空的才抓。
  * 股價與除權息只從這裡來，不由 AI 抓價或猜數字（CLAUDE.md）。共用資料，沒有 user_id。
  * 抓不到（網路、格式）只寫紀錄、不丟例外，下次排程再試。
  */
@@ -71,16 +71,19 @@ public class MarketDataService {
 		this.enabled = enabled;
 	}
 
-	/** 啟動時抓（家裡電腦不會一直開機，spec 7.1-2）；測試關掉（app.market.enabled=false）。 */
+	/**
+	 * 啟動時只在股票清單還是空的（新安裝）才抓一次，不然要等到下一個平日 14:10 才能選股票（DR-070）；
+	 * 其他時候啟動不抓。測試關掉（app.market.enabled=false）。
+	 */
 	@EventListener(ApplicationReadyEvent.class)
 	public void onStartup() {
-		if (enabled) {
+		if (enabled && stocks.count() == 0) {
 			refreshAll();
 		}
 	}
 
-	/** 盤後資料晚上才完整：18:30 抓一次，21:30 再補一次（DR-011 我的判斷時間）。 */
-	@Scheduled(cron = "0 30 18,21 * * MON-FRI", zone = "Asia/Taipei")
+	/** 只在週一到週五 14:10 抓一次（DR-070，取代 DR-011 的 18:30、21:30）；平日遇到國定假日抓到的是上一個交易日，已經有就不寫。 */
+	@Scheduled(cron = "0 10 14 * * MON-FRI", zone = "Asia/Taipei")
 	public void scheduled() {
 		if (enabled) {
 			refreshAll();

@@ -39,9 +39,13 @@ public class HttpTwseClient implements TwseClient {
 			.body(String.class);
 	}
 
+	/** 證交所網站「每日收盤行情」：不帶日期時回最新一個交易日，收盤後當天就有（DR-070）。 */
 	@Override
 	public String dailyQuotesJson() {
-		return get("/exchangeReport/STOCK_DAY_ALL");
+		return siteClient.get()
+			.uri("/exchangeReport/MI_INDEX?response=json&type=ALLBUT0999")
+			.retrieve()
+			.body(String.class);
 	}
 
 	@Override
@@ -58,9 +62,10 @@ public class HttpTwseClient implements TwseClient {
 			.body(String.class);
 	}
 
+	/** 櫃買中心網站「上櫃股票每日收盤行情」：不帶日期回今天，收盤後當天就有（DR-070）。 */
 	@Override
 	public String tpexDailyQuotesJson() {
-		return tpexClient.get().uri("/tpex_mainboard_daily_close_quotes").retrieve().body(String.class);
+		return tpexSiteClient.get().uri("/www/zh-tw/afterTrading/otc?type=EW&response=json").retrieve().body(String.class);
 	}
 
 	@Override

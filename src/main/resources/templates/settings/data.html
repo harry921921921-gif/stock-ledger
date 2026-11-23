@@ -32,10 +32,10 @@
 		<th:block th:if="${page.admin() != null}" th:with="a=${page.admin()}">
 			<section class="form-card">
 				<h2>備份</h2>
-				<p class="muted">每天由備份容器自動備份資料庫，放在 .env 的 BACKUP_DIR 資料夾（沒設定就是專案的 backups/），保留 30 天。
+				<p class="muted">週一到週五 14:10 由備份容器檢查，資料有變（交易、收支、借款…）才備份，放在 .env 的 BACKUP_DIR 資料夾（沒設定就是專案的 backups/），保留最近 30 份。
 					還原步驟見 docs/backup.md。只有管理者看得到這一塊。</p>
 				<p>上次成功的備份：<strong th:text="${a.lastBackup()}">2026-11-21 03:00　stock_manager-20261121-0300.sql.gz</strong></p>
-				<p class="alert alert-error" th:if="${a.backupNotice() != null}" th:text="${a.backupNotice()}">超過 2 天沒有成功的備份</p>
+				<p class="alert alert-error" th:if="${a.backupNotice() != null}" th:text="${a.backupNotice()}">最近一次備份失敗</p>
 				<table class="table" th:if="${!#lists.isEmpty(a.recentBackups())}">
 					<caption class="muted">最近 10 次備份</caption>
 					<thead><tr><th>時間</th><th>結果</th><th>檔名</th></tr></thead>

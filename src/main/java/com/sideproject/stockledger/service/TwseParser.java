@@ -3,6 +3,8 @@ package com.sideproject.stockledger.service;
 import java.math.BigDecimal;
 import java.time.DateTimeException;
 import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -33,12 +35,44 @@ final class TwseParser {
 	record DividendNotice(String code, String name, LocalDate exDate, BigDecimal cashPerShare, BigDecimal stockRatio) {
 	}
 
-	/** STOCK_DAY_ALL。 */
+	/**
+	 * 證交所網站「每日收盤行情」MI_INDEX（DR-070）：日期在最外層 date（西元 yyyyMMdd），
+	 * 標題含「每日收盤行情」的那張表每列：第 1 欄代號、第 2 欄名稱、第 9 欄收盤價（沒成交是「--」，close 為 null）。
+	 * stat 不是 OK 或找不到那張表就丟例外（不帶日期查詢一定有最新一個交易日，查不到就是出問題），由呼叫端記失敗紀錄。
+	 */
 	static List<DailyQuote> parseDailyQuotes(String json) {
+		JsonNode root;
+		try {
+			root = JSON.readTree(json);
+		}
+		catch (JacksonException ex) {
+			throw new IllegalArgumentException("回應不是 JSON", ex);
+		}
+		if (root == null || !root.isObject() || !"OK".equals(text(root, "stat"))) {
+			throw new IllegalArgumentException("證交所沒有回傳收盤行情：" + (root == null ? null : text(root, "stat")));
+		}
+		LocalDate date = basicDate(text(root, "date"));
+		JsonNode table = null;
+		JsonNode tables = root.get("tables");
+		if (tables != null && tables.isArray()) {
+			for (JsonNode t : tables) {
+				String title = text(t, "title");
+				if (title != null && title.contains("每日收盤行情") && t.get("data") != null && t.get("data").isArray()) {
+					table = t;
+					break;
+				}
+			}
+		}
+		if (table == null) {
+			throw new IllegalArgumentException("回應裡找不到「每日收盤行情」");
+		}
 		List<DailyQuote> result = new ArrayList<>();
-		for (JsonNode row : rows(json)) {
-			result.add(new DailyQuote(text(row, "Code"), text(row, "Name"), rocDate(text(row, "Date")),
-					number(text(row, "ClosingPrice"))));
+		for (JsonNode row : table.get("data")) {
+			if (!row.isArray() || row.size() < 9) {
+				continue;
+			}
+			result.add(new DailyQuote(row.get(0).asString().strip(), row.get(1).asString().strip(), date,
+					number(row.get(8).asString())));
 		}
 		return result;
 	}
@@ -86,19 +120,49 @@ final class TwseParser {
 	}
 
 	/**
-	 * 櫃買中心 tpex_mainboard_daily_close_quotes（DR-049）：只收一般股票與 ETF（代號 4 碼數字或 00 開頭），
-	 * 權證、可轉債等其他商品略過；收盤價不是數字（沒成交，例如「----」）時 close 為 null。
+	 * 櫃買中心網站「上櫃股票每日收盤行情」（DR-070，取代 OpenAPI tpex_mainboard_daily_close_quotes）：stat 是 ok、日期在最外層 date（西元），
+	 * tables[0].data 每列第 1 欄代號、第 2 欄名稱、第 3 欄收盤價。只收一般股票與 ETF（代號 4 碼數字或 00 開頭，DR-049），
+	 * 權證、ETN、特別股等其他商品略過；收盤價不是數字（沒成交，例如「----」）時 close 為 null；今天的表是空的（還沒公布、休市）回空清單。
 	 */
 	static List<DailyQuote> parseTpexDailyQuotes(String json) {
+		JsonNode root;
+		try {
+			root = JSON.readTree(json);
+		}
+		catch (JacksonException ex) {
+			throw new IllegalArgumentException("回應不是 JSON", ex);
+		}
+		if (root == null || !root.isObject() || !"ok".equalsIgnoreCase(text(root, "stat"))) {
+			throw new IllegalArgumentException("櫃買中心沒有回傳收盤行情：" + (root == null ? null : text(root, "stat")));
+		}
+		LocalDate date = basicDate(text(root, "date"));
 		List<DailyQuote> result = new ArrayList<>();
-		for (JsonNode row : rows(json)) {
-			String code = text(row, "SecuritiesCompanyCode");
+		JsonNode tables = root.get("tables");
+		// 還沒公布或休市：今天的表是空的，回空清單（不寫入）
+		if (tables == null || !tables.isArray() || tables.isEmpty() || tables.get(0).get("data") == null
+				|| !tables.get(0).get("data").isArray()) {
+			return result;
+		}
+		for (JsonNode row : tables.get(0).get("data")) {
+			if (!row.isArray() || row.size() < 3) {
+				continue;
+			}
+			String code = row.get(0).asString().strip();
 			if (supportedTpexCode(code)) {
-				result.add(new DailyQuote(code, text(row, "CompanyName"), rocDate(text(row, "Date")),
-						number(text(row, "Close"))));
+				result.add(new DailyQuote(code, row.get(1).asString().strip(), date, number(row.get(2).asString())));
 			}
 		}
 		return result;
+	}
+
+	/** 西元 yyyyMMdd（每日收盤行情最外層的 date）。 */
+	private static LocalDate basicDate(String value) {
+		try {
+			return LocalDate.parse(String.valueOf(value), DateTimeFormatter.BASIC_ISO_DATE);
+		}
+		catch (DateTimeParseException ex) {
+			throw new IllegalArgumentException("日期格式不對：" + value, ex);
+		}
 	}
 
 	/**

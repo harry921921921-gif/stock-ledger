@@ -76,7 +76,7 @@ class DataBackupServiceTest {
 	}
 
 	/**
-	 * 管理者：上次成功的備份（之後失敗的不算）、最近的備份紀錄（新的在前）、超過 2 天沒成功備份的提醒、
+	 * 管理者：上次成功的備份（之後失敗的不算）、最近的備份紀錄（新的在前）、最近一次備份失敗的提醒（DR-069）、
 	 * 還沒記錄過演練的提醒。
 	 */
 	@Test
@@ -89,10 +89,19 @@ class DataBackupServiceTest {
 		DataPage.AdminPart admin = service.page().admin();
 
 		assertThat(admin.lastBackup()).contains("stock_manager-old.sql.gz");
-		assertThat(admin.backupNotice()).contains("超過 2 天沒有成功的備份");
+		assertThat(admin.backupNotice()).contains("最近一次備份失敗");
 		assertThat(admin.recentBackups()).extracting(DataPage.Row::result).containsExactly("失敗", "成功");
 		assertThat(admin.lastDrill()).isEqualTo("還沒記錄過");
 		assertThat(admin.drillNotice()).contains("還沒記錄過還原演練");
+	}
+
+	/** 備份只在資料有變時才做（DR-069）：上次成功是 10 天前也不提醒。 */
+	@Test
+	void oldSuccessfulBackupIsNotReminded() {
+		insertBackup(LocalDateTime.now(clock).minusDays(10), "SUCCESS", "stock_manager-old.sql.gz");
+		loginAs("bk-root");
+
+		assertThat(service.page().admin().backupNotice()).isNull();
 	}
 
 	/** 最近有成功的備份、一年內演練過：不提醒。演練的備註寫在上次演練後面。 */
