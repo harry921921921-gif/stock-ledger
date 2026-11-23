@@ -597,15 +597,18 @@ public class OnboardingService {
 
 	static final String DUPLICATE_LOAN = "同一筆借款不能出現兩列";
 
-	static final String LOTS_NOT_WHOLE = "張數要填正整數";
-
-	static final String ODD_LOT = "這筆有零股，請改填金額";
-
 	static final String AMOUNT_NOT_POSITIVE = "借款的金額要大於 0";
 
-	static final String NOT_WHOLE_LOTS = "這些金額換不回整數張，請繼續填金額";
+	/**
+	 * 表格填張數時的單位（DR-068）：總股數是整張用「張」，有零股用「股」。總股數還不知道（沒填）時當成張。
+	 */
+	private static long unitOf(Long shares) {
+		return shares == null || shares <= 0 ? 1000 : LoanShareAllocationCalculator.sharesPerUnit(shares);
+	}
 
-	private static final long SHARES_PER_LOT = 1000;
+	private static String unitLabel(long sharesPerUnit) {
+		return sharesPerUnit == 1 ? "股" : "張";
+	}
 
 	/**
 	 * 資金來源表格檢查與換算的結果。lines 是要存的每筆借款出的錢（照表格順序）；lots 是每筆的張數（填金額時為 null）；
@@ -621,7 +624,7 @@ public class OnboardingService {
 
 	/**
 	 * 檢查表格並把張數（或金額）換成每筆借款出的錢（設計文件 3.4）。shares、total 已由 TradeService 算過（大於 0）。
-	 * 填張數：張數是正整數、沒有零股、借款張數合計不超過總張數，再由 {@link LoanShareAllocationCalculator} 換算；
+	 * 填張數：張數是正整數、借款張數合計不超過總張數，再由 {@link LoanShareAllocationCalculator} 換算；有零股時同樣規則但單位是股（DR-068）；
 	 * 填金額：照填的金額，合計不超過總成本（整數元、大於 0 等由 TradeService 檢查，訊息和股票頁一樣）。
 	 */
 	private SourcePlan plan(long shares, BigDecimal total, StockSourceInput sources) {
@@ -634,27 +637,26 @@ public class OnboardingService {
 		if (ids.stream().distinct().count() != ids.size()) {
 			errors.add(DUPLICATE_LOAN);
 		}
+		long unit = unitOf(shares);
+		String label = unitLabel(unit);
 		if (rows.stream().anyMatch(r -> r.value().isEmpty())) {
-			errors.add("還沒填：借款的" + (sources.units() ? "張數" : "金額"));
+			errors.add("還沒填：借款的" + (sources.units() ? label + "數" : "金額"));
 		}
 		if (sources.units()) {
 			List<Long> lots = rows.stream().map(r -> positiveLots(r.value())).toList();
 			if (rows.stream().anyMatch(r -> !r.value().isEmpty() && positiveLots(r.value()) == null)) {
-				errors.add(LOTS_NOT_WHOLE);
-			}
-			if (!rows.isEmpty() && shares % SHARES_PER_LOT != 0) {
-				errors.add(ODD_LOT);
+				errors.add(label + "數要填正整數");
 			}
 			if (!errors.isEmpty()) {
 				return SourcePlan.failed(errors);
 			}
-			long loanLots = lots.stream().mapToLong(Long::longValue).sum();
-			if (loanLots * SHARES_PER_LOT > shares) {
-				return SourcePlan.failed(List.of("借款的張數加起來超過這筆的張數（"
-						+ money.plain(BigDecimal.valueOf(shares / SHARES_PER_LOT)) + " 張）"));
+			long loanUnits = lots.stream().mapToLong(Long::longValue).sum();
+			if (loanUnits * unit > shares) {
+				return SourcePlan.failed(List.of("借款的" + label + "數加起來超過這筆的" + label + "數（"
+						+ money.plain(BigDecimal.valueOf(shares / unit)) + " " + label + "）"));
 			}
 			List<BigDecimal> amounts = rows.isEmpty() ? List.of()
-					: LoanShareAllocationCalculator.amountsFromLots(total, shares, lots);
+					: LoanShareAllocationCalculator.amountsFromUnits(total, shares, lots, unit);
 			return new SourcePlan(List.of(), lines(rows, amounts), lots, total.subtract(sum(amounts)));
 		}
 		List<BigDecimal> amounts = rows.stream().map(r -> parseNumber(r.value())).toList();
@@ -681,18 +683,24 @@ public class OnboardingService {
 		return lines;
 	}
 
-	/** 確認畫面的資金來源：「玉山質押 4 張（294,419 元）」…最後「自己的錢 3 張（220,814 元）」；填金額時不寫張。 */
+	/**
+	 * 確認畫面的資金來源：「玉山質押 4 張（294,419 元）」…最後「自己的錢 3 張（220,814 元）」；有零股時寫「股」
+	 * （DR-068）；填金額時不寫張數。
+	 */
 	private List<String> sourceLines(long shares, SourcePlan plan) {
 		Map<Long, String> names = loanNames();
+		long unit = unitOf(shares);
+		String label = " " + unitLabel(unit);
 		List<String> out = new ArrayList<>();
 		for (int i = 0; i < plan.lines().size(); i++) {
 			AllocationLine line = plan.lines().get(i);
-			out.add(names.getOrDefault(line.loanId(), "") + (plan.lots() == null ? "" : " " + plan.lots().get(i) + " 張")
+			out.add(names.getOrDefault(line.loanId(), "")
+					+ (plan.lots() == null ? "" : " " + money.plain(BigDecimal.valueOf(plan.lots().get(i))) + label)
 					+ "（" + money.plain(line.amount()) + " 元）");
 		}
-		boolean units = plan.lots() != null && shares % SHARES_PER_LOT == 0;
-		long ownLots = units ? shares / SHARES_PER_LOT - plan.lots().stream().mapToLong(Long::longValue).sum() : 0;
-		out.add("自己的錢" + (units ? " " + money.plain(BigDecimal.valueOf(ownLots)) + " 張" : "") + "（"
+		boolean units = plan.lots() != null;
+		long ownUnits = units ? shares / unit - plan.lots().stream().mapToLong(Long::longValue).sum() : 0;
+		out.add("自己的錢" + (units ? " " + money.plain(BigDecimal.valueOf(ownUnits)) + label : "") + "（"
 				+ money.plain(plan.own()) + " 元）");
 		return out;
 	}
@@ -767,16 +775,19 @@ public class OnboardingService {
 				rows);
 	}
 
-	/** 已存的金額換回張數：整張、換回來每筆都剛好等於原金額、每筆至少 1 張、合計不超過總張數才算。 */
+	/**
+	 * 已存的金額換回張數（有零股換回股數，DR-068）：換回來每筆都剛好等於原金額、每筆至少 1 個單位、合計不超過總股數才算。
+	 */
 	private static Optional<List<Long>> savedLots(Trade trade, List<AllocationLine> lines) {
 		long shares = trade.getShares();
-		if (shares <= 0 || shares % SHARES_PER_LOT != 0) {
+		if (shares <= 0) {
 			return Optional.empty();
 		}
+		long unit = unitOf(shares);
 		return LoanShareAllocationCalculator
-			.lotsFromAmounts(trade.getAmount(), shares, lines.stream().map(AllocationLine::amount).toList())
+			.unitsFromAmounts(trade.getAmount(), shares, lines.stream().map(AllocationLine::amount).toList(), unit)
 			.filter(lots -> lots.stream().allMatch(l -> l > 0)
-					&& lots.stream().mapToLong(Long::longValue).sum() * SHARES_PER_LOT <= shares);
+					&& lots.stream().mapToLong(Long::longValue).sum() * unit <= shares);
 	}
 
 	/**
@@ -792,20 +803,22 @@ public class OnboardingService {
 		Long shares = form == null ? null : form.shares();
 		List<StockSourceInput.Row> rows = s.sources();
 		List<StockSourceTable.Row> out = new ArrayList<>();
+		long unit = unitOf(shares);
+		String label = unitLabel(unit);
 		if (s.units()) {
 			Optional<List<Long>> lots = filledLots(rows);
-			boolean lotsOk = lots.isPresent() && shares != null && shares > 0 && shares % SHARES_PER_LOT == 0;
+			boolean lotsOk = lots.isPresent() && shares != null && shares > 0;
 			List<BigDecimal> amounts = lotsOk && total.isPresent() ? amountsOfFilledRows(total.get(), shares, rows, lots.get())
 					: null;
 			for (int i = 0; i < rows.size(); i++) {
 				String amount = rows.get(i).value().isEmpty() ? "" : amounts == null ? DASH : money.plain(amounts.get(i));
 				out.add(new StockSourceTable.Row(rows.get(i).loanId(), rows.get(i).value(), amount));
 			}
-			String ownUnits = lotsOk ? money.plain(BigDecimal.valueOf(shares / SHARES_PER_LOT
-					- lots.get().stream().filter(Objects::nonNull).mapToLong(Long::longValue).sum())) + " 張" : DASH;
+			String ownUnits = lotsOk ? money.plain(BigDecimal.valueOf(shares / unit
+					- lots.get().stream().filter(Objects::nonNull).mapToLong(Long::longValue).sum())) + " " + label : DASH;
 			String ownAmount = total.isPresent() && amounts != null ? money.plain(total.get().subtract(sumNonNull(amounts)))
 					: DASH;
-			return new StockSourceTable(true, out, ownUnits, ownAmount, canAdd);
+			return new StockSourceTable(true, label, out, ownUnits, ownAmount, canAdd);
 		}
 		List<BigDecimal> amounts = rows.stream().map(r -> r.value().isEmpty() ? null : parseNumber(r.value())).toList();
 		boolean amountsOk = true;
@@ -816,7 +829,7 @@ public class OnboardingService {
 			out.add(new StockSourceTable.Row(rows.get(i).loanId(), rows.get(i).value(), amount));
 		}
 		String ownAmount = total.isPresent() && amountsOk ? money.plain(total.get().subtract(sumNonNull(amounts))) : DASH;
-		return new StockSourceTable(false, out, "", ownAmount, canAdd);
+		return new StockSourceTable(false, label, out, "", ownAmount, canAdd);
 	}
 
 	/**
@@ -845,7 +858,7 @@ public class OnboardingService {
 			List<Long> lots) {
 		List<Long> filled = lots.stream().filter(Objects::nonNull).toList();
 		List<BigDecimal> computed = filled.isEmpty() ? List.of()
-				: LoanShareAllocationCalculator.amountsFromLots(total, shares, filled);
+				: LoanShareAllocationCalculator.amountsFromUnits(total, shares, filled, unitOf(shares));
 		List<BigDecimal> out = new ArrayList<>();
 		int next = 0;
 		for (Long l : lots) {
@@ -919,13 +932,14 @@ public class OnboardingService {
 		List<BigDecimal> amounts = filled.stream().map(r -> parseNumber(r.value())).toList();
 		Long shares = form == null ? null : form.shares();
 		Optional<List<Long>> lots = Optional.empty();
-		if (total.isPresent() && amounts.stream().allMatch(a -> a != null && a.signum() > 0)
-				&& shares % SHARES_PER_LOT == 0) {
-			lots = LoanShareAllocationCalculator.lotsFromAmounts(total.get(), shares, amounts)
+		if (total.isPresent() && amounts.stream().allMatch(a -> a != null && a.signum() > 0) && shares != null
+				&& shares > 0) {
+			lots = LoanShareAllocationCalculator.unitsFromAmounts(total.get(), shares, amounts, unitOf(shares))
 				.filter(l -> l.stream().allMatch(n -> n > 0));
 		}
 		if (lots.isEmpty()) {
-			return new StockSourceInput.Change(current, NOT_WHOLE_LOTS);
+			return new StockSourceInput.Change(current,
+					"這些金額換不回整數" + unitLabel(unitOf(shares)) + "，請繼續填金額");
 		}
 		List<StockSourceInput.Row> converted = new ArrayList<>();
 		int next = 0;
@@ -1015,8 +1029,8 @@ public class OnboardingService {
 		return wizardTrades().stream().map(t -> {
 			TradeForm f = trades.form(t.getId());
 			long shares = f.shares();
-			String size = shares % SHARES_PER_LOT == 0
-					? money.plain(BigDecimal.valueOf(shares / SHARES_PER_LOT)) + " 張"
+			String size = unitOf(shares) == 1000
+					? money.plain(BigDecimal.valueOf(shares / 1000)) + " 張"
 					: money.plain(BigDecimal.valueOf(shares)) + " 股";
 			return new SavedRow(t.getId(), f.stockCode() + "　" + size + "　" + decimal(f.price()) + " 元"
 					+ savedSources(t, f.allocations(), names) + "　" + f.date() + " " + kindLabel(f.type()));
@@ -1056,11 +1070,11 @@ public class OnboardingService {
 		List<String> parts = new ArrayList<>();
 		if (lots.isPresent()) {
 			for (int i = 0; i < lines.size(); i++) {
-				parts.add(names.getOrDefault(lines.get(i).loanId(), "") + " " + lots.get().get(i));
+				parts.add(names.getOrDefault(lines.get(i).loanId(), "") + " " + money.plain(BigDecimal.valueOf(lots.get().get(i))));
 			}
-			long own = trade.getShares() / SHARES_PER_LOT - lots.get().stream().mapToLong(Long::longValue).sum();
+			long own = trade.getShares() / unitOf(trade.getShares()) - lots.get().stream().mapToLong(Long::longValue).sum();
 			if (own > 0) {
-				parts.add("自己 " + own);
+				parts.add("自己 " + money.plain(BigDecimal.valueOf(own)));
 			}
 		}
 		else {

@@ -15,7 +15,7 @@
 	locked 時欄位鎖住，按鈕改用預覽時收起來的那份內容。
 	記法（type）二選一：BUY「一次買進」、OPENING「目前持有」。日期、價格的標題與交割戶依記法切換（app.js 的
 	data-show-source="type"；藏起來的欄位同時 disabled、不會送出），沒有 JavaScript 時全部顯示，伺服器照記法檢查。
-	資金來源是表格（設計文件 3.4；樣稿「這筆錢從哪裡來？」）：每列借款＋張數（sourceMode=UNITS）或金額（AMOUNT），
+	資金來源是表格（設計文件 3.4；樣稿「這筆錢從哪裡來？」）：每列借款＋張數（sourceMode=UNITS；有零股時是股數，sourceTable.unitLabel，DR-068）或金額（AMOUNT），
 	參數 sources[i].loanId、sources[i].value；換算金額、自己的錢都由 Service 算好放在 sourceTable，這裡只顯示。
 	「＋ 加一筆借款」「拿掉」「改填金額／改填張數」是 formaction 按鈕，送到 /welcome/stocks/sources/…，伺服器改好列再轉回來，不用 JavaScript。
 	accountNote（修改時才有）：這筆記在不是交割戶的帳戶，引導的下拉表示不了，只顯示說明、不放下拉；存檔時 Service 沿用原本的帳戶。
@@ -113,7 +113,7 @@
 							<thead>
 								<tr>
 									<th>來源</th>
-									<th class="num" th:text="${sourceTable.units} ? '張數' : '金額（元）'">張數</th>
+									<th class="num" th:text="${sourceTable.units} ? ${sourceTable.unitLabel + '數'} : '金額（元）'">張數</th>
 									<th class="num">換算金額</th>
 									<th></th>
 								</tr>
@@ -129,8 +129,8 @@
 									<td class="num">
 										<input type="text" th:inputmode="${sourceTable.units} ? 'numeric' : 'decimal'"
 											th:name="|sources[${it.index}].value|" th:value="${row.value}"
-											th:placeholder="${sourceTable.units} ? '4' : '294419'"
-											th:aria-label="${sourceTable.units} ? '張數' : '金額（元）'">
+											th:placeholder="${sourceTable.units} ? (${sourceTable.unitLabel == '股'} ? '500' : '4') : '294419'"
+											th:aria-label="${sourceTable.units} ? ${sourceTable.unitLabel + '數'} : '金額（元）'">
 									</td>
 									<td class="num" th:text="${row.amount}">294,419</td>
 									<td>
@@ -153,9 +153,9 @@
 								th:formaction="@{/welcome/stocks/sources/add}">＋ 加一筆借款</button>
 							<button th:if="${!#lists.isEmpty(sourceTable.rows)}" type="submit" class="btn btn-link" formnovalidate
 								th:formaction="@{/welcome/stocks/sources/mode}"
-								th:text="${sourceTable.units} ? '改填金額' : '改填張數'">改填金額</button>
+								th:text="${sourceTable.units} ? '改填金額' : '改填' + ${sourceTable.unitLabel} + '數'">改填金額</button>
 						</div>
-						<p class="hint muted">全部是自己的錢就不用加。借款那幾張填張數，系統照「張數 ÷ 總張數 × 總成本」換算成金額，剩下的算自己的錢。</p>
+						<p class="hint muted">全部是自己的錢就不用加。借款那幾張填張數，系統照「張數 ÷ 總張數 × 總成本」換算成金額，剩下的算自己的錢。有零股（股數不是 1,000 的倍數）時改填股數。</p>
 					</div>
 				</fieldset>
 

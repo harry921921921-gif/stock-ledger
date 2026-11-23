@@ -47,7 +47,7 @@
 			<label for="username">帳號</label>
 			<input id="username" type="text" th:field="*{username}" th:errorclass="field-invalid" maxlength="50"
 					autocomplete="off" placeholder="登入時用，例如 bob" required>
-			<p class="muted hint">英文大小寫視為相同，前後空白會自動去掉。</p>
+			<p class="muted hint">大小寫要完全一樣（Bob 和 bob 是不同的寫法，只差大小寫的帳號不能建立），前後空白會自動去掉。</p>
 			<p class="field-error" th:if="${#fields.hasErrors('username')}" th:errors="*{username}">錯誤訊息</p>
 
 			<label for="displayName">顯示名稱</label>

@@ -105,4 +105,36 @@ class LoanShareAllocationCalculatorTest {
 			.isEmpty();
 	}
 
+
+	// ---------- 零股：改填股數（DR-068） ----------
+
+	/** 總股數是整張用「張」（1 張 ＝ 1000 股），有零股用「股」（1 股）。 */
+	@Test
+	void unitSizeDependsOnOddLot() {
+		assertThat(LoanShareAllocationCalculator.sharesPerUnit(3000)).isEqualTo(1000);
+		assertThat(LoanShareAllocationCalculator.sharesPerUnit(3500)).isEqualTo(1);
+		assertThat(LoanShareAllocationCalculator.sharesPerUnit(800)).isEqualTo(1);
+	}
+
+	/**
+	 * 3,500 股、總成本 350,000：玉山質押 2,000 股 ＝ 200,000、土銀 1,000 股 ＝ 100,000，剩下 500 股算自己的 50,000。
+	 * 照股數比例四捨五入到元；全部是借款時最後一筆吸收差額（和填張數一樣）。
+	 */
+	@Test
+	void amountsFromShares() {
+		assertThat(LoanShareAllocationCalculator.amountsFromUnits(new BigDecimal("350000"), 3500, List.of(2000L, 1000L), 1))
+			.containsExactly(new BigDecimal("200000"), new BigDecimal("100000"));
+		// 100 股、總成本 1,001：33 股 ＝ 330.33 → 330；67 股吸收差額 ＝ 671
+		assertThat(LoanShareAllocationCalculator.amountsFromUnits(new BigDecimal("1001"), 100, List.of(33L, 67L), 1))
+			.containsExactly(new BigDecimal("330"), new BigDecimal("671"));
+	}
+
+	@Test
+	void sharesFromAmountsOnlyWhenExact() {
+		assertThat(LoanShareAllocationCalculator.unitsFromAmounts(new BigDecimal("350000"), 3500,
+				List.of(new BigDecimal("200000")), 1)).contains(List.of(2000L));
+		assertThat(LoanShareAllocationCalculator.unitsFromAmounts(new BigDecimal("350000"), 3500,
+				List.of(new BigDecimal("200050")), 1)).isEmpty();
+	}
+
 }

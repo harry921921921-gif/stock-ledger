@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" xmlns:th="http://www.thymeleaf.org">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>資料與備份 · 設定 · 台股資產帳本</title>
+	<link rel="stylesheet" th:href="@{/css/app.css}">
+	<script th:src="@{/js/app.js}" defer></script>
+</head>
+<body>
+<!-- 設定頁「資料與備份」（DR-067）：文字都由 DataBackupService.page() 組好（page.admin 為 null＝一般使用者） -->
+<div class="app">
+	<aside th:replace="~{fragments/layout :: sidebar('settings')}"></aside>
+	<main class="content">
+		<p class="breadcrumb"><a th:href="@{/settings}">設定</a> / 資料與備份</p>
+		<h1>資料與備份</h1>
+
+		<p class="alert alert-info" th:if="${message}" th:text="${message}">已記下今天做過還原演練</p>
+		<p class="alert alert-error" th:if="${error}" th:text="${error}">備註最多 500 個字</p>
+
+		<section class="form-card">
+			<h2>匯出我的資料</h2>
+			<p class="muted">把你的帳戶、現金異動、借款、交易、擔保、費率等原始資料匯出成一個 zip，每種資料一個 CSV（Excel 打得開）。
+				持股、報酬率這些是由資料算出來的，不另外匯出。</p>
+			<p>上次匯出：<strong th:text="${page.lastExport()}">還沒匯出過</strong></p>
+			<p class="alert alert-error" th:if="${page.exportNotice() != null}" th:text="${page.exportNotice()}">建議每年匯出一次</p>
+			<form method="post" th:action="@{/settings/data/export}">
+				<button type="submit" class="btn btn-primary">下載我的資料（zip）</button>
+			</form>
+		</section>
+
+		<th:block th:if="${page.admin() != null}" th:with="a=${page.admin()}">
+			<section class="form-card">
+				<h2>備份</h2>
+				<p class="muted">每天由備份容器自動備份資料庫，放在 .env 的 BACKUP_DIR 資料夾（沒設定就是專案的 backups/），保留 30 天。
+					還原步驟見 docs/backup.md。只有管理者看得到這一塊。</p>
+				<p>上次成功的備份：<strong th:text="${a.lastBackup()}">2026-11-21 03:00　stock_manager-20261121-0300.sql.gz</strong></p>
+				<p class="alert alert-error" th:if="${a.backupNotice() != null}" th:text="${a.backupNotice()}">超過 2 天沒有成功的備份</p>
+				<table class="table" th:if="${!#lists.isEmpty(a.recentBackups())}">
+					<caption class="muted">最近 10 次備份</caption>
+					<thead><tr><th>時間</th><th>結果</th><th>檔名</th></tr></thead>
+					<tbody>
+						<tr th:each="r : ${a.recentBackups()}">
+							<td th:text="${r.time()}">2026-11-21 03:00</td>
+							<td th:text="${r.result()}">成功</td>
+							<td th:text="${r.fileName()}">stock_manager-20261121-0300.sql.gz</td>
+						</tr>
+					</tbody>
+				</table>
+			</section>
+
+			<section class="form-card">
+				<h2>還原演練</h2>
+				<p class="muted">每年照 docs/backup.md 的「每年演練一次還原」做一次（倒進另一個資料庫、比對筆數、刪掉），做完在這裡記下來。</p>
+				<p>上次演練：<strong th:text="${a.lastDrill()}">還沒記錄過</strong></p>
+				<p class="alert alert-error" th:if="${a.drillNotice() != null}" th:text="${a.drillNotice()}">還沒記錄過還原演練</p>
+				<form method="post" th:action="@{/settings/data/drill}">
+					<label for="note">備註（選填）</label>
+					<input id="note" type="text" name="note" maxlength="500" placeholder="例如：交易 9 筆、借款 4 筆，和正式資料一樣">
+					<div class="form-actions">
+						<button type="submit" class="btn btn-secondary">記下今天做過還原演練</button>
+					</div>
+				</form>
+			</section>
+
+			<section class="form-card">
+				<h2>匯出全部使用者</h2>
+				<p class="muted">每個使用者的資料加上帳號清單（不含密碼）。檔案裡有別人的資料，請小心保管。</p>
+				<form method="post" th:action="@{/settings/data/export-all}">
+					<button type="submit" class="btn btn-secondary">下載全部使用者的資料（zip）</button>
+				</form>
+			</section>
+		</th:block>
+	</main>
+</div>
+</body>
+</html>

@@ -1361,18 +1361,30 @@ class OnboardingControllerTest {
 		assertThat(errors(preview)).containsExactly("同一筆借款不能出現兩列");
 	}
 
-	/** 有零股（1,500 股）還填張數 → 請改填金額；張數不是正整數 → 張數要填正整數。都不存。 */
+	/**
+	 * 有零股（1,500 股）：表格改填股數（DR-068），欄位寫「股數」，確認畫面寫「玉山質押 500 股」「自己的錢 1,000 股」；
+	 * 借款的股數加起來不能超過 1,500 股。整張（10,000 股）時填的不是正整數 → 張數要填正整數。
+	 */
 	@Test
 	@WithUserDetails(value = "ob-cy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
-	void oddLotUnitsRejected() throws Exception {
+	void oddLotUsesShares() throws Exception {
 		MockHttpSession session = new MockHttpSession();
 		TwoLoans l = twoLoans(session);
 		LocalDate day = LocalDate.now(clock).minusDays(10);
 
 		MvcResult odd = mvc.perform(stockPost("/welcome/stocks/preview", "BUY", "0050", day, "1500", "73.5", l.account(),
-				l.esun()).session(session))
+				null).param("sources[0].loanId", l.esun().toString()).param("sources[0].value", "500").session(session))
+			.andExpect(content().string(containsString(">股數<")))
 			.andReturn();
-		assertThat(errors(odd)).containsExactly("這筆有零股，請改填金額");
+		assertThat(errors(odd)).isEmpty();
+		List<ConfirmRow> rows = rows(odd);
+		assertThat(rows.get(rows.size() - 2).value()).startsWith("玉山質押 500 股（");
+		assertThat(rows.get(rows.size() - 1).value()).startsWith("自己的錢 1,000 股（");
+
+		MvcResult over = mvc.perform(stockPost("/welcome/stocks/preview", "BUY", "0050", day, "1500", "73.5",
+				l.account(), null).param("sources[0].loanId", l.esun().toString()).param("sources[0].value", "1501")
+			.session(session)).andReturn();
+		assertThat(errors(over)).containsExactly("借款的股數加起來超過這筆的股數（1,500 股）");
 
 		MvcResult half = mvc.perform(splitPost("/welcome/stocks/preview", l.account(), day, "UNITS",
 				new Object[] { l.esun(), "1.5" }).session(session))
