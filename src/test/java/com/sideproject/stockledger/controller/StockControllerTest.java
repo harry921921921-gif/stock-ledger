@@ -337,4 +337,30 @@ class StockControllerTest {
 			.andExpect(content().string(org.hamcrest.Matchers.not(containsString("value=\"SPLIT\""))));
 	}
 
+	/** 從分割提醒點進來（DR-072）：表單帶好代號與日期。 */
+	@Test
+	@WithUserDetails(value = "sc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void splitFormPrefilledFromNotice() throws Exception {
+		mvc.perform(get("/stocks/split").param("code", "0056").param("date", "2026-11-20"))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString("value=\"0056\"")))
+			.andExpect(content().string(containsString("value=\"2026-11-20\"")));
+	}
+
+	/** 跌幅提醒按「不是分割」（DR-072）：記下來、回總覽；代號不存在只顯示訊息。 */
+	@Test
+	@WithUserDetails(value = "sc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void dismissSplitAlert() throws Exception {
+		jdbc.update("DELETE FROM split_alert_dismissal");
+		mvc.perform(post("/stocks/split-alerts/dismiss").param("code", "0056").param("date", "2026-11-20").with(csrf()))
+			.andExpect(redirectedUrl("/"));
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM split_alert_dismissal WHERE user_id = ?", Integer.class,
+				amyId)).isEqualTo(1);
+
+		mvc.perform(post("/stocks/split-alerts/dismiss").param("code", "9999").param("date", "2026-11-20").with(csrf()))
+			.andExpect(redirectedUrl("/"))
+			.andExpect(flash().attribute("message", "找不到這個上市或上櫃股票代號"));
+		jdbc.update("DELETE FROM split_alert_dismissal");
+	}
+
 }

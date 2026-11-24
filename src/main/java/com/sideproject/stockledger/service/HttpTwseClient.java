@@ -1,9 +1,12 @@
 package com.sideproject.stockledger.service;
 
 import java.time.Duration;
+import java.time.LocalDate;
 import java.time.YearMonth;
+import java.time.format.DateTimeFormatter;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
@@ -71,6 +74,56 @@ public class HttpTwseClient implements TwseClient {
 	@Override
 	public String tpexDividendNoticesJson() {
 		return tpexClient.get().uri("/tpex_exright_prepost").retrieve().body(String.class);
+	}
+
+	@Override
+	public String twseEtfSplitNoticesJson() {
+		return siteClient.get().uri("/rwd/zh/split/TWTC9U?response=json").retrieve().body(String.class);
+	}
+
+	@Override
+	public String twseEtfSplitResultsJson(LocalDate from, LocalDate to) {
+		return siteClient.get()
+			.uri("/rwd/zh/split/TWTCAU?startDate={from}&endDate={to}&response=json", basic(from), basic(to))
+			.retrieve()
+			.body(String.class);
+	}
+
+	@Override
+	public String twseParChangeNoticesJson(LocalDate from, LocalDate to) {
+		return siteClient.get()
+			.uri("/rwd/zh/change/TWTB7U?startDate={from}&endDate={to}&response=json", basic(from), basic(to))
+			.retrieve()
+			.body(String.class);
+	}
+
+	/** 櫃買中心網站報表用 POST 表單（和網頁上的查詢一樣）；日期是 yyyy/MM/dd，2026-11-25 實測。 */
+	@Override
+	public String tpexEtfSplitNoticesJson() {
+		return tpexSiteClient.post()
+			.uri("/www/zh-tw/bulletin/etfSplit")
+			.contentType(MediaType.APPLICATION_FORM_URLENCODED)
+			.body("response=json")
+			.retrieve()
+			.body(String.class);
+	}
+
+	@Override
+	public String tpexEtfSplitResultsJson(LocalDate from, LocalDate to) {
+		return tpexSiteClient.post()
+			.uri("/www/zh-tw/bulletin/etfSplitRslt")
+			.contentType(MediaType.APPLICATION_FORM_URLENCODED)
+			.body("startDate=" + slash(from) + "&endDate=" + slash(to) + "&response=json")
+			.retrieve()
+			.body(String.class);
+	}
+
+	private static String basic(LocalDate date) {
+		return date.format(DateTimeFormatter.BASIC_ISO_DATE);
+	}
+
+	private static String slash(LocalDate date) {
+		return date.format(DateTimeFormatter.ofPattern("yyyy/MM/dd"));
 	}
 
 	private String get(String path) {

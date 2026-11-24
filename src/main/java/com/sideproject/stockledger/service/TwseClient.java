@@ -1,5 +1,6 @@
 package com.sideproject.stockledger.service;
 
+import java.time.LocalDate;
 import java.time.YearMonth;
 
 /**
@@ -25,5 +26,20 @@ public interface TwseClient {
 
 	/** 櫃買中心 tpex_exright_prepost：上櫃股票除權除息預告（DR-049）。 */
 	String tpexDividendNoticesJson();
+
+	/** 證交所網站「ETF 分割（反分割）預告表」TWTC9U（DR-072）。 */
+	String twseEtfSplitNoticesJson();
+
+	/** 證交所網站「ETF 分割（反分割）恢復買賣參考價格」TWTCAU，from～to 恢復買賣的（DR-072）。 */
+	String twseEtfSplitResultsJson(LocalDate from, LocalDate to);
+
+	/** 證交所網站「變更股票面額預告表」TWTB7U，from～to 停止買賣的（DR-072）。 */
+	String twseParChangeNoticesJson(LocalDate from, LocalDate to);
+
+	/** 櫃買中心網站「ETF 分割預告表」（DR-072）。 */
+	String tpexEtfSplitNoticesJson();
+
+	/** 櫃買中心網站「ETF 分割恢復買賣參考價」，from～to 恢復買賣的（DR-072）。 */
+	String tpexEtfSplitResultsJson(LocalDate from, LocalDate to);
 
 }

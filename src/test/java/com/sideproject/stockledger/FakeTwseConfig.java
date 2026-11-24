@@ -1,5 +1,6 @@
 package com.sideproject.stockledger;
 
+import java.time.LocalDate;
 import java.time.YearMonth;
 
 import org.springframework.boot.test.context.TestConfiguration;
@@ -85,6 +86,58 @@ public class FakeTwseConfig {
 				throw tpexFailure;
 			}
 			return tpexDividends;
+		}
+
+		// 分割與面額變更公告（DR-072）：預設都是合法的空表；splitFailure 只影響分割公告，不影響股價
+		public static final String TWSE_SPLIT_EMPTY = "{\"stat\":\"OK\",\"data\":[]}";
+		public static final String TPEX_SPLIT_EMPTY = "{\"tables\":[{\"data\":[]}],\"stat\":\"ok\"}";
+		public String twseEtfSplitNotices = TWSE_SPLIT_EMPTY;
+		public String twseEtfSplitResults = TWSE_SPLIT_EMPTY;
+		public String twseParChangeNotices = TWSE_SPLIT_EMPTY;
+		public String tpexEtfSplitNotices = TPEX_SPLIT_EMPTY;
+		public String tpexEtfSplitResults = TPEX_SPLIT_EMPTY;
+		public RuntimeException splitFailure;
+
+		/** 分割公告回到預設（每個測試開始時呼叫）。 */
+		public void resetSplits() {
+			twseEtfSplitNotices = TWSE_SPLIT_EMPTY;
+			twseEtfSplitResults = TWSE_SPLIT_EMPTY;
+			twseParChangeNotices = TWSE_SPLIT_EMPTY;
+			tpexEtfSplitNotices = TPEX_SPLIT_EMPTY;
+			tpexEtfSplitResults = TPEX_SPLIT_EMPTY;
+			splitFailure = null;
+		}
+
+		private String split(String json) {
+			if (splitFailure != null) {
+				throw splitFailure;
+			}
+			return json;
+		}
+
+		@Override
+		public String twseEtfSplitNoticesJson() {
+			return split(twseEtfSplitNotices);
+		}
+
+		@Override
+		public String twseEtfSplitResultsJson(LocalDate from, LocalDate to) {
+			return split(twseEtfSplitResults);
+		}
+
+		@Override
+		public String twseParChangeNoticesJson(LocalDate from, LocalDate to) {
+			return split(twseParChangeNotices);
+		}
+
+		@Override
+		public String tpexEtfSplitNoticesJson() {
+			return split(tpexEtfSplitNotices);
+		}
+
+		@Override
+		public String tpexEtfSplitResultsJson(LocalDate from, LocalDate to) {
+			return split(tpexEtfSplitResults);
 		}
 
 	}

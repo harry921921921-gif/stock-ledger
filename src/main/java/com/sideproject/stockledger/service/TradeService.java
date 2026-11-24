@@ -56,6 +56,7 @@ import com.sideproject.stockledger.entity.StockPrice;
 import com.sideproject.stockledger.entity.Trade;
 import com.sideproject.stockledger.entity.TradeRevision;
 import com.sideproject.stockledger.entity.TradeType;
+import com.sideproject.stockledger.repository.AutoSplitRecordRepository;
 import com.sideproject.stockledger.repository.CashAccountRepository;
 import com.sideproject.stockledger.repository.CashMovementRepository;
 import com.sideproject.stockledger.repository.DividendRepository;
@@ -107,13 +108,15 @@ public class TradeService {
 	private final Clock clock;
 	private final PortfolioReader portfolioReader;
 	private final PledgeStatusService pledgeStatus;
+	private final AutoSplitRecordRepository autoSplitRecords;
 
 	public TradeService(TradeRepository trades, TradeRevisionRepository revisions,
 			SourceAllocationRepository allocations, StockRepository stocks, StockPriceRepository prices,
 			DividendRepository dividends, CashAccountRepository accounts, CashMovementRepository movements,
 			CashMovementService cashMovements, LoanRepository loans,
 			RateSettingService rates, MoneyFormatter money, CurrentUser currentUser, Clock clock, PortfolioReader portfolioReader,
-			PledgeStatusService pledgeStatus, NoticeService noticeService) {
+			PledgeStatusService pledgeStatus, NoticeService noticeService, AutoSplitRecordRepository autoSplitRecords) {
+		this.autoSplitRecords = autoSplitRecords;
 		this.noticeService = noticeService;
 		this.pledgeStatus = pledgeStatus;
 		this.portfolioReader = portfolioReader;
@@ -421,7 +424,7 @@ public class TradeService {
 				StockMetricsCalculator.returnPercent(marketValue, pricedCost).orElse(null), whole(dividendTotal),
 				annualTotal, prices.findLatestTradeDate().orElse(null), stocks.count() == 0, holdings,
 				recentSales(all, portfolio, stockById), tradeRows(userId, all, stockById),
-				suggestions(userId, portfolio, today), currentUser.isAdmin(), noticeService.stockAndFundingNotices());
+				suggestions(userId, portfolio, today), currentUser.isAdmin(), noticeService.stockNotices());
 	}
 
 	public LocalDate today() {
@@ -863,6 +866,7 @@ public class TradeService {
 
 	private List<TradeRow> tradeRows(Long userId, List<Trade> all, Map<Long, Stock> stockById) {
 		Set<Long> revised = new HashSet<>(revisions.findRevisedTradeIds(userId));
+		Set<Long> auto = autoSplitRecords.findTradeIdsByUserId(userId);
 		Map<Long, String> accountNames = accounts.findByUserIdOrderByIdAsc(userId).stream()
 			.collect(Collectors.toMap(CashAccount::getId, CashAccount::getName));
 		return all.stream().map(t -> {
@@ -870,7 +874,7 @@ public class TradeService {
 			return new TradeRow(t.getId(), t.getTradeDate(), t.getType().label(), stock.getCode(), stock.getName(),
 					t.getShares(), t.getPrice(), wholeOrNull(t.getFee()), wholeOrNull(t.getTax()), whole(t.getAmount()),
 					t.getAccountId() == null ? "—" : accountNames.getOrDefault(t.getAccountId(), "—"),
-					revised.contains(t.getId()) && !t.isVoided(), t.isVoided());
+					revised.contains(t.getId()) && !t.isVoided(), t.isVoided(), auto.contains(t.getId()));
 		}).toList();
 	}
 

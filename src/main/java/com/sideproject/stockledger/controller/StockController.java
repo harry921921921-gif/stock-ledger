@@ -1,12 +1,14 @@
 package com.sideproject.stockledger.controller;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
 import jakarta.servlet.http.HttpSession;
 
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.validation.BindingResult;
@@ -25,8 +27,10 @@ import com.sideproject.stockledger.entity.CashAccount;
 import com.sideproject.stockledger.entity.Loan;
 import com.sideproject.stockledger.entity.Trade;
 import com.sideproject.stockledger.entity.TradeType;
+import com.sideproject.stockledger.service.AutoSplitService;
 import com.sideproject.stockledger.service.CashAccountService;
 import com.sideproject.stockledger.service.LoanService;
+import com.sideproject.stockledger.service.SplitAlertService;
 import com.sideproject.stockledger.service.StockSettingService;
 import com.sideproject.stockledger.service.StockSplitService;
 import com.sideproject.stockledger.service.TradeService;
@@ -50,9 +54,13 @@ public class StockController {
 	private final FormTokens tokens;
 	private final StockSettingService stockSettings;
 	private final StockSplitService splits;
+	private final AutoSplitService autoSplits;
+	private final SplitAlertService splitAlerts;
 
 	public StockController(TradeService trades, LoanService loans, CashAccountService accounts, FormTokens tokens,
-			StockSettingService stockSettings, StockSplitService splits) {
+			StockSettingService stockSettings, StockSplitService splits, AutoSplitService autoSplits, SplitAlertService splitAlerts) {
+		this.splitAlerts = splitAlerts;
+		this.autoSplits = autoSplits;
 		this.splits = splits;
 		this.stockSettings = stockSettings;
 		this.trades = trades;
@@ -79,6 +87,8 @@ public class StockController {
 
 	@GetMapping("/stocks")
 	public String index(Model model) {
+		// 先補記分割公告（DR-072），持股表才會是分割後的數字
+		autoSplits.applyPending();
 		model.addAttribute("view", trades.view());
 		return "stocks/index";
 	}
@@ -196,8 +206,11 @@ public class StockController {
 	// ---------- 股票分割（DR-058） ----------
 
 	@GetMapping("/stocks/split")
-	public String splitForm(@RequestParam(required = false) String code, Model model, HttpSession session) {
-		model.addAttribute("form", new SplitForm(trades.today(), code, null));
+	public String splitForm(@RequestParam(required = false) String code,
+			@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date, Model model,
+			HttpSession session) {
+		// 從分割提醒點進來會帶代號與日期（DR-072）
+		model.addAttribute("form", new SplitForm(date == null ? trades.today() : date, code, null));
 		model.addAttribute("formToken", tokens.issue(session));
 		return SPLIT_FORM;
 	}
@@ -231,6 +244,19 @@ public class StockController {
 		redirect.addFlashAttribute("message", "已記錄分割：" + form.stockCode() + " 一股變 " + form.ratio() + " 股（增加 "
 				+ String.format("%,d", saved.getShares()) + " 股，擔保股數也一起乘上 " + form.ratio() + "）");
 		return "redirect:/stocks";
+	}
+
+	/** 跌幅提醒的「不是分割」（DR-072）：之後這檔這天不再提醒。 */
+	@PostMapping("/stocks/split-alerts/dismiss")
+	public String dismissSplitAlert(@RequestParam String code,
+			@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date, RedirectAttributes redirect) {
+		try {
+			splitAlerts.dismiss(code, date);
+		}
+		catch (TradeValidationException ex) {
+			redirect.addFlashAttribute("message", ex.getMessage());
+		}
+		return "redirect:/";
 	}
 
 	@PostMapping("/stocks/dividends/new")

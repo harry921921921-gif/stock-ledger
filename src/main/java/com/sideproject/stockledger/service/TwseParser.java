@@ -8,6 +8,9 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
 
+import com.sideproject.stockledger.calculator.SplitRatioCalculator;
+import com.sideproject.stockledger.entity.SplitKind;
+
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -153,6 +156,168 @@ final class TwseParser {
 			}
 		}
 		return result;
+	}
+
+	/**
+	 * 分割或面額變更公告的一列（DR-072）。比例＝分割後股數 ÷ 分割前股數。
+	 *
+	 * @param haltDate 停止買賣日；恢復買賣參考價表沒有，為 null
+	 * @param ratioFromPrices 比例是用「停止前收盤 ÷ 參考價」算的（不是公告上的數字）
+	 */
+	record SplitNotice(String code, LocalDate haltDate, LocalDate resumeDate, SplitKind kind, BigDecimal ratio,
+			boolean ratioFromPrices) {
+	}
+
+	/** 證交所「ETF 分割（反分割）預告表」TWTC9U：停止買賣日期、代號、名稱、分割或反分割、恢復買賣日期、比率。 */
+	static List<SplitNotice> parseTwseEtfSplitNotices(String json) {
+		List<SplitNotice> result = new ArrayList<>();
+		for (JsonNode row : twseRows(json)) {
+			if (row.size() < 6) {
+				continue;
+			}
+			BigDecimal ratio = number(row.get(5).asString());
+			if (ratio == null || ratio.signum() <= 0) {
+				continue;
+			}
+			result.add(new SplitNotice(row.get(1).asString().strip(), anyDate(row.get(0).asString()),
+					anyDate(row.get(4).asString()), kindOf(row.get(3).asString(), ratio), ratio, false));
+		}
+		return result;
+	}
+
+	/**
+	 * 證交所「ETF 分割（反分割）恢復買賣參考價格」TWTCAU：恢復買賣日期、代號、名稱、分割或反分割（可能是空字串）、
+	 * 停止前收盤、參考價。比例用 {@link SplitRatioCalculator#fromPrices} 推算，算不出來的列略過。
+	 */
+	static List<SplitNotice> parseTwseEtfSplitResults(String json) {
+		List<SplitNotice> result = new ArrayList<>();
+		for (JsonNode row : twseRows(json)) {
+			if (row.size() < 6) {
+				continue;
+			}
+			addComputed(result, row.get(1).asString(), row.get(0).asString(), row.get(4).asString(),
+					row.get(5).asString());
+		}
+		return result;
+	}
+
+	/** 證交所「變更股票面額預告表」TWTB7U：停止買賣日期、代號、名稱、恢復買賣日期、換股率（變更前面額 ÷ 變更後面額）。 */
+	static List<SplitNotice> parseTwseParChangeNotices(String json) {
+		List<SplitNotice> result = new ArrayList<>();
+		for (JsonNode row : twseRows(json)) {
+			if (row.size() < 5) {
+				continue;
+			}
+			BigDecimal ratio = number(row.get(4).asString());
+			if (ratio == null || ratio.signum() <= 0) {
+				continue;
+			}
+			result.add(new SplitNotice(row.get(1).asString().strip(), anyDate(row.get(0).asString()),
+					anyDate(row.get(3).asString()), SplitKind.PAR_CHANGE, ratio, false));
+		}
+		return result;
+	}
+
+	/** 櫃買中心「ETF 分割預告表」：tables[0].data 每列代號、名稱、停止買賣日期、ETF分割率、前淨值、後淨值、恢復買賣日期。 */
+	static List<SplitNotice> parseTpexEtfSplitNotices(String json) {
+		List<SplitNotice> result = new ArrayList<>();
+		for (JsonNode row : tpexRows(json)) {
+			if (row.size() < 7) {
+				continue;
+			}
+			BigDecimal ratio = number(row.get(3).asString());
+			if (ratio == null || ratio.signum() <= 0) {
+				continue;
+			}
+			result.add(new SplitNotice(row.get(0).asString().strip(), anyDate(row.get(2).asString()),
+					anyDate(row.get(6).asString()), kindOf("", ratio), ratio, false));
+		}
+		return result;
+	}
+
+	/** 櫃買中心「ETF 分割恢復買賣參考價」：tables[0].data 每列恢復買賣日期、代號、名稱、最後交易日收盤、參考價。 */
+	static List<SplitNotice> parseTpexEtfSplitResults(String json) {
+		List<SplitNotice> result = new ArrayList<>();
+		for (JsonNode row : tpexRows(json)) {
+			if (row.size() < 5) {
+				continue;
+			}
+			addComputed(result, row.get(1).asString(), row.get(0).asString(), row.get(3).asString(),
+					row.get(4).asString());
+		}
+		return result;
+	}
+
+	private static void addComputed(List<SplitNotice> result, String code, String resume, String close,
+			String reference) {
+		BigDecimal before = number(close);
+		BigDecimal ref = number(reference);
+		if (before == null || ref == null) {
+			return;
+		}
+		SplitRatioCalculator.fromPrices(before, ref)
+			.ifPresent(ratio -> result.add(new SplitNotice(code.strip(), null, anyDate(resume), kindOf("", ratio),
+					ratio, true)));
+	}
+
+	/** 「反分割」或比例小於 1 是反分割，其他是分割。 */
+	private static SplitKind kindOf(String label, BigDecimal ratio) {
+		return "反分割".equals(label == null ? null : label.strip()) || ratio.compareTo(BigDecimal.ONE) < 0
+				? SplitKind.REVERSE_SPLIT : SplitKind.SPLIT;
+	}
+
+	/** 證交所網站報表：stat 不是 OK 丟例外；沒有 data 回空。 */
+	private static List<JsonNode> twseRows(String json) {
+		JsonNode root = readObject(json);
+		if (!"OK".equals(text(root, "stat"))) {
+			throw new IllegalArgumentException("證交所沒有回傳公告：" + text(root, "stat"));
+		}
+		return arrayRows(root.get("data"));
+	}
+
+	/** 櫃買中心網站報表：stat 不是 ok 丟例外；tables[0].data 沒有資料回空。 */
+	private static List<JsonNode> tpexRows(String json) {
+		JsonNode root = readObject(json);
+		if (!"ok".equalsIgnoreCase(text(root, "stat"))) {
+			throw new IllegalArgumentException("櫃買中心沒有回傳公告：" + text(root, "stat"));
+		}
+		JsonNode tables = root.get("tables");
+		if (tables == null || !tables.isArray() || tables.isEmpty()) {
+			return List.of();
+		}
+		return arrayRows(tables.get(0).get("data"));
+	}
+
+	private static JsonNode readObject(String json) {
+		JsonNode root;
+		try {
+			root = JSON.readTree(json);
+		}
+		catch (JacksonException ex) {
+			throw new IllegalArgumentException("回應不是 JSON", ex);
+		}
+		if (root == null || !root.isObject()) {
+			throw new IllegalArgumentException("回應不是物件");
+		}
+		return root;
+	}
+
+	private static List<JsonNode> arrayRows(JsonNode data) {
+		List<JsonNode> rows = new ArrayList<>();
+		if (data != null && data.isArray()) {
+			for (JsonNode row : data) {
+				if (row.isArray()) {
+					rows.add(row);
+				}
+			}
+		}
+		return rows;
+	}
+
+	/** 民國（115/11/17、1151117）或西元（2026/11/17、20261117）日期：只看數字，8 碼是西元，其他是民國。 */
+	static LocalDate anyDate(String value) {
+		String digits = value == null ? "" : value.replaceAll("[^0-9]", "");
+		return digits.length() == 8 ? basicDate(digits) : rocDate(digits);
 	}
 
 	/** 西元 yyyyMMdd（每日收盤行情最外層的 date）。 */

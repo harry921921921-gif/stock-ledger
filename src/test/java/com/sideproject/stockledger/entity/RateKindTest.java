@@ -21,7 +21,9 @@ class RateKindTest {
 				RateKind.SECURITIES_TAX_BOND_ETF,
 				RateKind.SECURITIES_TAX_DAY_TRADE,
 				RateKind.NHI_SUPPLEMENT_RATE,
-				RateKind.NHI_SUPPLEMENT_THRESHOLD);
+				RateKind.NHI_SUPPLEMENT_THRESHOLD,
+				// 分割提醒跌幅門檻（DR-072）：系統門檻，所有人共用
+				RateKind.SPLIT_ALERT_DROP);
 	}
 
 	@Test

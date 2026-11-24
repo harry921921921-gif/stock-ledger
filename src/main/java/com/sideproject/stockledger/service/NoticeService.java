@@ -30,9 +30,11 @@ public class NoticeService {
 	private final PledgeCollateralRepository collaterals;
 	private final PledgeStatusService pledgeStatus;
 	private final CurrentUser currentUser;
+	private final SplitNoticeReader splitNotices;
 
 	public NoticeService(AppUserRepository users, LoanRepository loans, PledgeCollateralRepository collaterals,
-			PledgeStatusService pledgeStatus, CurrentUser currentUser) {
+			PledgeStatusService pledgeStatus, CurrentUser currentUser, SplitNoticeReader splitNotices) {
+		this.splitNotices = splitNotices;
 		this.users = users;
 		this.loans = loans;
 		this.collaterals = collaterals;
@@ -40,11 +42,20 @@ public class NoticeService {
 		this.currentUser = currentUser;
 	}
 
-	/** 總覽頁：只有引導提醒。 */
+	/** 總覽頁：引導提醒，加上分割的提醒（自動記錄、系統記不了、一天大跌，DR-072）。 */
 	@Transactional(readOnly = true)
 	public List<PageNotice> overviewNotices() {
 		List<PageNotice> result = new ArrayList<>();
 		addOnboarding(result);
+		result.addAll(splitNotices.notices(currentUser.id()));
+		return result;
+	}
+
+	/** 股票頁：{@link #stockAndFundingNotices()} 加上分割的提醒（DR-072）。 */
+	@Transactional(readOnly = true)
+	public List<PageNotice> stockNotices() {
+		List<PageNotice> result = new ArrayList<>(stockAndFundingNotices());
+		result.addAll(splitNotices.notices(currentUser.id()));
 		return result;
 	}
 

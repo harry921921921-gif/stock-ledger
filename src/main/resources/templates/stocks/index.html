@@ -144,10 +144,11 @@
 				<table class="table">
 					<thead><tr><th>日期</th><th>類型</th><th>股票</th><th class="num">股數</th><th class="num">價格</th><th class="num">手續費</th><th class="num">證交稅</th><th class="num">金額</th><th>帳戶</th><th></th></tr></thead>
 					<tbody>
-					<tr th:each="t : ${v.trades()}" th:classappend="${t.voided()} ? 'voided-row' : ''">
+					<tr th:each="t : ${v.trades()}" th:id="|trade-${t.id()}|" th:classappend="${t.voided()} ? 'voided-row' : ''">
 						<td th:text="${t.date()}">2026-10-22</td>
 						<td>
 							<span th:text="${t.typeLabel()}">買進</span>
+							<span class="badge" th:if="${t.auto()}">系統自動</span>
 							<span class="badge" th:if="${t.voided()}">已作廢</span>
 							<span class="badge" th:if="${t.revised()}">已修改</span>
 						</td>

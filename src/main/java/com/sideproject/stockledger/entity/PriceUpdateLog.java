@@ -21,6 +21,9 @@ public class PriceUpdateLog {
 	/** 櫃買中心收盤價與除權息（DR-049）。 */
 	public static final String TPEX_PRICES = "TPEX_PRICES";
 	public static final String TPEX_DIVIDENDS = "TPEX_DIVIDENDS";
+	/** 證交所、櫃買中心的分割與面額變更公告（DR-072）。 */
+	public static final String SPLITS = "SPLITS";
+	public static final String TPEX_SPLITS = "TPEX_SPLITS";
 
 	@Id
 	@GeneratedValue(strategy = GenerationType.IDENTITY)

@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.LocalDate;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -35,6 +36,7 @@ class MarketDataServiceTest {
 
 	@BeforeEach
 	void setUp() {
+		cleanSplits();
 		jdbc.update("DELETE FROM cash_movement_revision");
 		jdbc.update("DELETE FROM cash_movement");
 		jdbc.update("DELETE FROM source_allocation");
@@ -53,7 +55,18 @@ class MarketDataServiceTest {
 		twse.tpexFailure = null;
 		twse.tpexMonthly = "{}";
 		twse.tpexMonthlyCalls = 0;
+		twse.resetSplits();
 	}
+
+	/** 其他測試會 DELETE FROM stock，留下的分割公告會被外鍵擋住，所以用完就清。 */
+	@AfterEach
+	void cleanSplits() {
+		jdbc.update("DELETE FROM auto_split_record");
+		jdbc.update("DELETE FROM stock_split_announcement");
+	}
+
+	@Autowired
+	private com.sideproject.stockledger.repository.StockSplitAnnouncementRepository splitRepository;
 
 	@Autowired
 	private com.sideproject.stockledger.repository.StockRepository stockRepository;
@@ -125,7 +138,7 @@ class MarketDataServiceTest {
 	}
 
 	private MarketDataService serviceAt(String instant) {
-		return new MarketDataService(twse, stockRepository, priceRepository, dividendRepository, logRepository, outer,
+		return new MarketDataService(twse, stockRepository, priceRepository, dividendRepository, logRepository, splitRepository, outer,
 				java.time.Clock.fixed(java.time.OffsetDateTime.parse(instant).toInstant(),
 						java.time.ZoneId.of("Asia/Taipei")),
 				false);
@@ -139,7 +152,7 @@ class MarketDataServiceTest {
 	@Test
 	void startupFetchesOnlyWhenNoStocks() {
 		MarketDataService enabled = new MarketDataService(twse, stockRepository, priceRepository, dividendRepository,
-				logRepository, outer, clock, true);
+				logRepository, splitRepository, outer, clock, true);
 
 		enabled.onStartup();
 		Integer logsAfterFirst = jdbc.queryForObject("SELECT COUNT(*) FROM price_update_log", Integer.class);
@@ -382,6 +395,74 @@ class MarketDataServiceTest {
 		assertThat(service.closeOn("009815", LocalDate.of(2026, 10, 1))).hasValueSatisfying(
 				v -> assertThat(v).isEqualByComparingTo("12.15"));
 		assertThat(twse.tpexMonthlyCalls).isEqualTo(1);
+	}
+
+	// ---------- 分割與面額變更公告（DR-072） ----------
+
+	private void addStock(String code) {
+		jdbc.update("INSERT INTO stock (code, name, kind, market, updated_at) VALUES (?, ?, 'ETF', 'TWSE', NOW())", code,
+				code);
+	}
+
+	private java.util.Map<String, Object> announcement(String code) {
+		return jdbc.queryForMap("SELECT a.* FROM stock_split_announcement a JOIN stock s ON s.id = a.stock_id "
+				+ "WHERE s.code = ?", code);
+	}
+
+	/** 先只有參考價表（比例用算的），之後拿到預告表：還是一筆，比例改成公告上的。 */
+	@Test
+	void previewRatioWinsOverComputed() {
+		addStock("00662");
+		twse.twseEtfSplitResults = TwseSplitParserTest.TWSE_ETF_RESULTS;
+		assertThat(service.refreshSplits()).isEqualTo(1);
+		assertThat(announcement("00662")).containsEntry("ratio_from_prices", true);
+
+		twse.twseEtfSplitNotices = TwseSplitParserTest.TWSE_ETF_NOTICES.replace("0053", "00662")
+			.replace("115/12/02", "115/11/11")
+			.replace("115/12/08", "115/11/17")
+			.replace("8.00000000", "5.00000000");
+		service.refreshSplits();
+
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM stock_split_announcement", Integer.class)).isEqualTo(1);
+		var row = announcement("00662");
+		assertThat(row).containsEntry("ratio_from_prices", false).containsEntry("halt_date",
+				java.sql.Date.valueOf("2026-11-11"));
+		assertThat((java.math.BigDecimal) row.get("ratio")).isEqualByComparingTo("5");
+	}
+
+	/** 代號不在股票清單（還沒抓到的新商品）就略過那一筆，其他照存，紀錄是成功。 */
+	@Test
+	void unknownCodeSkipped() {
+		addStock("0053");
+		twse.twseEtfSplitNotices = TwseSplitParserTest.TWSE_ETF_NOTICES;
+		twse.twseParChangeNotices = TwseSplitParserTest.TWSE_PAR_NOTICES;
+
+		assertThat(service.refreshSplits()).isEqualTo(1);
+
+		assertThat(announcement("0053")).containsEntry("kind", "SPLIT").containsEntry("source", "TWSE_ETF");
+		assertThat(jdbc.queryForObject("SELECT result FROM price_update_log WHERE kind = 'SPLITS'", String.class))
+			.isEqualTo(MarketDataService.OK);
+	}
+
+	/** 抓分割公告失敗只記一筆失敗紀錄，股價照常寫入；15:00 補抓會重抓。 */
+	@Test
+	void splitFetchFailureLogged() {
+		MarketDataService at1500 = serviceAt("2026-10-21T15:00:00+08:00");
+		twse.splitFailure = new IllegalStateException("連不上");
+
+		service.refreshPrices();
+		service.refreshSplits();
+		service.refreshTpexSplits();
+
+		assertThat(jdbc.queryForObject("SELECT result FROM price_update_log WHERE kind = 'SPLITS'", String.class))
+			.startsWith("失敗");
+		assertThat(logCount("TPEX_SPLITS")).isEqualTo(1);
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM stock_price", Integer.class)).isPositive();
+
+		twse.splitFailure = null;
+		at1500.retryMissing();
+		assertThat(logCount("SPLITS")).isEqualTo(2);
+		assertThat(logCount("TPEX_SPLITS")).isEqualTo(2);
 	}
 
 }

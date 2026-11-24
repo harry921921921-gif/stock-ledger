@@ -29,10 +29,12 @@ import com.sideproject.stockledger.entity.PriceUpdateLog;
 import com.sideproject.stockledger.entity.Stock;
 import com.sideproject.stockledger.entity.StockMarket;
 import com.sideproject.stockledger.entity.StockPrice;
+import com.sideproject.stockledger.entity.StockSplitAnnouncement;
 import com.sideproject.stockledger.repository.DividendRepository;
 import com.sideproject.stockledger.repository.PriceUpdateLogRepository;
 import com.sideproject.stockledger.repository.StockPriceRepository;
 import com.sideproject.stockledger.repository.StockRepository;
+import com.sideproject.stockledger.repository.StockSplitAnnouncementRepository;
 
 /**
  * 證交所與櫃買中心的股價與除權息（spec 7.1、DR-004、DR-024、DR-070）：週一到週五 14:10 抓一次，15:00 補抓沒拿到今天收盤價的那一邊（DR-071）；啟動時只在股票清單是空的才抓。
@@ -51,19 +53,22 @@ public class MarketDataService {
 	private final StockPriceRepository prices;
 	private final DividendRepository dividends;
 	private final PriceUpdateLogRepository logs;
+	private final StockSplitAnnouncementRepository splitAnnouncements;
 	private final TransactionTemplate transaction;
 	private final TransactionTemplate newTransaction;
 	private final Clock clock;
 	private final boolean enabled;
 
 	public MarketDataService(TwseClient twse, StockRepository stocks, StockPriceRepository prices,
-			DividendRepository dividends, PriceUpdateLogRepository logs, TransactionTemplate transaction, Clock clock,
+			DividendRepository dividends, PriceUpdateLogRepository logs,
+			StockSplitAnnouncementRepository splitAnnouncements, TransactionTemplate transaction, Clock clock,
 			@Value("${app.market.enabled:true}") boolean enabled) {
 		this.twse = twse;
 		this.stocks = stocks;
 		this.prices = prices;
 		this.dividends = dividends;
 		this.logs = logs;
+		this.splitAnnouncements = splitAnnouncements;
 		this.transaction = transaction;
 		this.newTransaction = new TransactionTemplate(transaction.getTransactionManager());
 		this.newTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -87,6 +92,8 @@ public class MarketDataService {
 	public void scheduled() {
 		if (enabled) {
 			refreshAll();
+			refreshSplits();
+			refreshTpexSplits();
 		}
 	}
 
@@ -116,6 +123,104 @@ public class MarketDataService {
 		if (lastNotOk(PriceUpdateLog.TPEX_DIVIDENDS)) {
 			refreshTpexDividends();
 		}
+		if (lastNotOk(PriceUpdateLog.SPLITS)) {
+			refreshSplits();
+		}
+		if (lastNotOk(PriceUpdateLog.TPEX_SPLITS)) {
+			refreshTpexSplits();
+		}
+	}
+
+	/** 往前抓幾天的恢復買賣參考價表、面額變更預告表（電腦沒開的日子也補得到）。 */
+	private static final int SPLIT_LOOKBACK_DAYS = 30;
+
+	/** 面額變更預告表往後抓幾天（停止買賣日在這之內的）。 */
+	private static final int SPLIT_LOOKAHEAD_DAYS = 60;
+
+	/**
+	 * 證交所的分割與面額變更公告（spec 7.1-7、DR-072）：ETF 分割預告表、ETF 分割恢復買賣參考價、一般股票面額變更預告表。
+	 * 三份一起成功才寫（同一個交易）；紀錄種類 SPLITS。回傳新增或更新的筆數。
+	 */
+	public int refreshSplits() {
+		LocalDate today = LocalDate.now(clock);
+		LocalDate from = today.minusDays(SPLIT_LOOKBACK_DAYS);
+		return refreshSplitNotices(PriceUpdateLog.SPLITS, () -> List.of(
+				new SourcedNotices(StockSplitAnnouncement.SOURCE_TWSE_ETF,
+						TwseParser.parseTwseEtfSplitNotices(twse.twseEtfSplitNoticesJson())),
+				new SourcedNotices(StockSplitAnnouncement.SOURCE_TWSE_PAR, TwseParser.parseTwseParChangeNotices(
+						twse.twseParChangeNoticesJson(from, today.plusDays(SPLIT_LOOKAHEAD_DAYS)))),
+				new SourcedNotices(StockSplitAnnouncement.SOURCE_TWSE_ETF,
+						TwseParser.parseTwseEtfSplitResults(twse.twseEtfSplitResultsJson(from, today)))));
+	}
+
+	/** 櫃買中心的 ETF 分割公告（預告表、恢復買賣參考價）：規則同 {@link #refreshSplits()}，紀錄種類 TPEX_SPLITS。 */
+	public int refreshTpexSplits() {
+		LocalDate today = LocalDate.now(clock);
+		return refreshSplitNotices(PriceUpdateLog.TPEX_SPLITS, () -> List.of(
+				new SourcedNotices(StockSplitAnnouncement.SOURCE_TPEX_ETF,
+						TwseParser.parseTpexEtfSplitNotices(twse.tpexEtfSplitNoticesJson())),
+				new SourcedNotices(StockSplitAnnouncement.SOURCE_TPEX_ETF, TwseParser.parseTpexEtfSplitResults(
+						twse.tpexEtfSplitResultsJson(today.minusDays(SPLIT_LOOKBACK_DAYS), today)))));
+	}
+
+	private record SourcedNotices(String source, List<TwseParser.SplitNotice> notices) {
+	}
+
+	/**
+	 * 合併規則：同一檔同一個恢復買賣日只存一筆；比例以公告上的數字（預告表）優先，已經存了用價格算的、這次拿到預告表就改成預告表的；
+	 * 已經是預告表的不動。代號不在股票清單（還沒抓到的新商品）就略過那一筆。
+	 */
+	private int refreshSplitNotices(String kind, Supplier<List<SourcedNotices>> fetch) {
+		LocalDateTime now = LocalDateTime.now(clock);
+		List<SourcedNotices> fetched;
+		try {
+			fetched = fetch.get();
+		}
+		catch (RuntimeException ex) {
+			return fail(kind, now, ex);
+		}
+		try {
+			Integer written = transaction.execute(status -> {
+				int count = 0;
+				// 公告上的比例先處理，用價格算的後處理
+				for (boolean computed : new boolean[] { false, true }) {
+					for (SourcedNotices group : fetched) {
+						for (TwseParser.SplitNotice n : group.notices()) {
+							if (n.ratioFromPrices() == computed && saveSplit(n, group.source(), now)) {
+								count++;
+							}
+						}
+					}
+				}
+				logs.save(PriceUpdateLog.of(now, kind, null, count, OK));
+				return count;
+			});
+			return written == null ? 0 : written;
+		}
+		catch (RuntimeException ex) {
+			return fail(kind, now, ex);
+		}
+	}
+
+	private boolean saveSplit(TwseParser.SplitNotice n, String source, LocalDateTime now) {
+		Optional<Stock> stock = stocks.findByCode(n.code());
+		if (stock.isEmpty()) {
+			log.info("分割公告的代號 {} 不在股票清單，略過", n.code());
+			return false;
+		}
+		Long stockId = stock.get().getId();
+		Optional<StockSplitAnnouncement> existing = splitAnnouncements.findByStockIdAndResumeDate(stockId,
+				n.resumeDate());
+		if (existing.isEmpty()) {
+			splitAnnouncements.save(StockSplitAnnouncement.of(stockId, n.haltDate(), n.resumeDate(), n.kind(),
+					n.ratio(), n.ratioFromPrices(), source, now));
+			return true;
+		}
+		if (existing.get().isRatioFromPrices() && !n.ratioFromPrices()) {
+			existing.get().replaceComputed(n.haltDate(), n.kind(), n.ratio(), source, now);
+			return true;
+		}
+		return false;
 	}
 
 	private boolean hasPriceOn(StockMarket market, LocalDate day) {

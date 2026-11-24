@@ -34,7 +34,7 @@ public class DataExportService {
 	/** 有 user_id 的表，照「先設定、後事件」排；新增個人資料表要加進來（DataExportServiceTest 會檢查）。 */
 	public static final List<String> USER_TABLES = List.of("cash_account", "loan", "rate_setting", "recurring_item",
 			"cash_movement", "cash_movement_revision", "trade", "trade_revision", "source_allocation",
-			"pledge_collateral", "backup_log");
+			"pledge_collateral", "backup_log", "auto_split_record", "split_alert_dismissal");
 
 	/** 匯出成功的紀錄（回給 Controller 下載）。 */
 	public record Export(String fileName, byte[] content) {

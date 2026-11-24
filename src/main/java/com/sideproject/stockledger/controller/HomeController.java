@@ -10,6 +10,7 @@ import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 
+import com.sideproject.stockledger.service.AutoSplitService;
 import com.sideproject.stockledger.service.OnboardingService;
 import com.sideproject.stockledger.service.OverviewService;
 
@@ -18,8 +19,10 @@ public class HomeController {
 
 	private final OverviewService overview;
 	private final OnboardingService onboarding;
+	private final AutoSplitService autoSplits;
 
-	public HomeController(OverviewService overview, OnboardingService onboarding) {
+	public HomeController(OverviewService overview, OnboardingService onboarding, AutoSplitService autoSplits) {
+		this.autoSplits = autoSplits;
 		this.onboarding = onboarding;
 		this.overview = overview;
 	}
@@ -31,6 +34,8 @@ public class HomeController {
 		if (onboarding.shouldRedirectHome(session)) {
 			return "redirect:" + onboarding.urlOf(onboarding.currentStep());
 		}
+		// 先補記分割公告（DR-072），淨資產與持股才會是分割後的數字
+		autoSplits.applyPending();
 		model.addAttribute("view", overview.view(month));
 		return "overview/index";
 	}

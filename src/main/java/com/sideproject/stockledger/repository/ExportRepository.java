@@ -21,7 +21,7 @@ public class ExportRepository {
 	/** 能匯出的表（個人資料表＋app_user、stock）。 */
 	private static final Set<String> ALLOWED = Set.of("cash_account", "cash_movement", "cash_movement_revision", "loan",
 			"rate_setting", "trade", "trade_revision", "source_allocation", "pledge_collateral", "recurring_item",
-			"backup_log", "app_user", "stock");
+			"backup_log", "auto_split_record", "split_alert_dismissal", "app_user", "stock");
 
 	/** 一張表：欄位名稱（照資料表順序）與每一列的值（JDBC 讀出來的型別）。 */
 	public record Table(List<String> columns, List<List<Object>> rows) {
