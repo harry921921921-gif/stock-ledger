@@ -407,9 +407,11 @@ class TotalAssetsServiceTest {
 		TotalAssetsView before = service.view();
 		assertThat(before.pledgedValue()).isEqualByComparingTo("0");
 
+		// 扣款日避開今天：25 號跑測試時，系統會照規則記一天利息（33 元）扣現金，總資產就不是「和質押前相同」了
+		int payDay = today.getDayOfMonth() == 25 ? 24 : 25;
 		Long pledge = loans.create(new LoanForm("玉山質押", LoanType.PLEDGE, "玉山銀行", LoanOrigin.EXISTING,
 				new BigDecimal("400000"), today.minusDays(1), new BigDecimal("400000"), new BigDecimal("3"), null,
-				settlement, 25, null, null, null)).getId();
+				settlement, payDay, null, null, null)).getId();
 		loans.setCollateral(pledge, "0056", 1000L);
 		TotalAssetsView after = service.view();
 
