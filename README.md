@@ -1,5 +1,7 @@
 # 台股投資管理系統（stock-ledger）
 
+[![CI](https://github.com/harry921921921-gif/stock-ledger/actions/workflows/ci.yml/badge.svg)](https://github.com/harry921921921-gif/stock-ledger/actions/workflows/ci.yml)
+
 記錄台股持股、股票質押借款與信貸，自動算出淨資產、報酬率與追繳風險的個人理財 Web 系統。
 
 ## 功能

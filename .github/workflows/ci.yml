@@ -1,0 +1,43 @@
+# CI：每次 push 與對 main 開的 PR，都用 Java 21 跑全部測試（DR-075）。
+# 只做 CI，不做 CD；測試只用 src/test/resources 的測試值，不需要任何 Secrets。
+name: CI
+
+on:
+  push:
+  pull_request:
+    branches: [main]
+
+# 同一個分支連續 push，取消還在跑的舊那次
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # 跟開發機一樣用台北時間，避免只在 CI 上因為時區失敗的測試
+      TZ: Asia/Taipei
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      # Testcontainers 會用 runner 內建的 Docker 啟動 MySQL
+      - name: Test
+        run: sh ./mvnw -B verify
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: surefire-reports
+          path: target/surefire-reports
