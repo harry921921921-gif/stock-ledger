@@ -27,7 +27,7 @@
 				<select id="type" th:field="*{type}">
 					<option th:each="t : ${tradeTypes}" th:value="${t}" th:text="${t.label()}">買進</option>
 				</select>
-				<p class="muted" data-show-source="type" data-show-for="OPENING">期初持股：開始用這個系統以前就有的股票，每檔一筆，日期要早於這檔股票的所有交易。</p>
+				<p class="muted" data-show-source="type" data-show-for="OPENING">期初持股：開始用這個系統以前就有的股票，同一檔可以依買進日期分幾筆，日期要早於這檔股票的所有交易。</p>
 				<p class="muted" data-show-source="type" data-show-for="STOCK_DIVIDEND">配股：股票股利配發的股數，成本 0、不動用現金。</p>
 
 				<label for="stockCode">股票代號</label>

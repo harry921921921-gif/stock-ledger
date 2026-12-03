@@ -16,8 +16,8 @@
 			<div>
 				<h1>股票</h1>
 				<p class="muted">
-					<span th:if="${v.priceDate() != null}" th:text="|股價更新至 ${v.priceDate()}（證交所、櫃買中心收盤價，每個交易日 18:30、21:30 自動更新）|">股價更新至 2026-10-22</span>
-					<span th:if="${v.priceDate() == null}">還沒有股價：系統啟動時和每個交易日 18:30、21:30 會向證交所與櫃買中心抓收盤價。</span>
+					<span th:if="${v.priceDate() != null}" th:text="|股價更新至 ${v.priceDate()}（證交所、櫃買中心收盤價，平日 14:10 自動更新，15:00 補抓）|">股價更新至 2026-10-22</span>
+					<span th:if="${v.priceDate() == null}">還沒有股價：平日 14:10 會向證交所與櫃買中心抓收盤價，15:00 補抓。</span>
 				</p>
 			</div>
 			<div class="header-actions">
