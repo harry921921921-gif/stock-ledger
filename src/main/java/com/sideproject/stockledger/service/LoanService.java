@@ -8,6 +8,7 @@ import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -1365,6 +1366,9 @@ public class LoanService {
 			cards.add(card(loan, f, remaining, rate, monthInterest, accountNames, today, stockContext));
 		}
 		BigDecimal weighted = LoanRateCalculator.weightedAverage(weights).map(LoanService::percent).orElse(null);
+		// 依下一次要還的日子由近到遠；已還清（沒有日期）排最後，同一天照建立順序
+		cards.sort(Comparator.comparing(LoanCard::repaymentDate, Comparator.nullsLast(Comparator.naturalOrder()))
+			.thenComparing(LoanCard::id));
 		return new FundingView(debt, weighted, interest.setScale(0, RoundingMode.HALF_UP), cards,
 				noticeService.stockAndFundingNotices(), accountMaintenance(cards));
 	}

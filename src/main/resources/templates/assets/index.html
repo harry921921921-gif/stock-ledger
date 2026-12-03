@@ -36,7 +36,7 @@
 				<span class="stat-label">股票</span>
 				<span class="stat-value" th:text="${@money.plain(v.stockValue())}">0</span>
 				<span class="stat-note" th:if="${v.stockValue().signum() == 0}">尚未有持股</span>
-				<span class="stat-note" th:unless="${v.stockValue().signum() == 0}"><a th:href="@{/stocks}">看持股</a>（最新收盤價；還沒有股價的用成本）</span>
+				<span class="stat-note" th:unless="${v.stockValue().signum() == 0}"><a th:href="@{/stocks}">看持股</a></span>
 				<span class="stat-note" th:if="${v.pledgedValue().signum() > 0}" th:text="|其中質押中的股票 ${@money.plain(v.pledgedValue())}|">其中質押中的股票 60,000</span>
 			</div>
 			<div class="stat-card">
@@ -71,11 +71,6 @@
 		<!-- 資產配置 -->
 		<section class="panel" th:unless="${#lists.isEmpty(v.allocation())}">
 			<h2>資產配置</h2>
-			<p class="muted" th:if="${v.largest() != null}">
-				依金額排序；最大單一部位
-				<strong th:text="${v.largest().name()}">國泰交割戶</strong><span th:if="${v.largest().sharePercent() != null}"
-						th:text="|，占總資產 ${v.largest().sharePercent()}%|">，占總資產 60.00%</span>
-			</p>
 			<table class="table">
 				<thead><tr><th>項目</th><th class="num">金額</th><th class="num">占比</th></tr></thead>
 				<tbody>

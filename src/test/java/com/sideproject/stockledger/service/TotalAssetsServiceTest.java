@@ -120,7 +120,6 @@ class TotalAssetsServiceTest {
 		assertThat(view.cash()).isEqualByComparingTo("0");
 		assertThat(view.cashSharePercent()).isNull();
 		assertThat(view.allocation()).isEmpty();
-		assertThat(view.largest()).isNull();
 		assertThat(view.monthChange().total()).isEqualByComparingTo("0");
 	}
 
@@ -137,10 +136,11 @@ class TotalAssetsServiceTest {
 		assertThat(view.cash()).isEqualByComparingTo("1000");
 		assertThat(view.accountCount()).isEqualTo(2);
 		assertThat(view.cashSharePercent()).isEqualByComparingTo("100.00");
-		assertThat(view.allocation()).extracting(r -> r.name()).containsExactly("大帳戶", "小帳戶");
-		assertThat(view.allocation().get(0).sharePercent()).isEqualByComparingTo("60.00");
-		assertThat(view.allocation().get(1).sharePercent()).isEqualByComparingTo("40.00");
-		assertThat(view.largest().name()).isEqualTo("大帳戶");
+		// 資產配置：所有現金帳戶合成一列「現金」（使用者 2026-12-03 在設計畫布決定）；各帳戶仍在下面的帳戶卡片分開列
+		assertThat(view.allocation()).extracting(r -> r.name()).containsExactly("現金");
+		assertThat(view.allocation().get(0).amount()).isEqualByComparingTo("1000");
+		assertThat(view.allocation().get(0).sharePercent()).isEqualByComparingTo("100.00");
+		assertThat(view.accounts()).hasSize(2);
 	}
 
 	/** 本月存入 500、支出 200、對帳調整 −100 → 200；初始現金餘額與互轉不算（spec 4.3-2）。 */

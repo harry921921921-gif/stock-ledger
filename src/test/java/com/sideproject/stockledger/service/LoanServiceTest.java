@@ -8,6 +8,7 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
+import java.util.List;
 import java.util.function.UnaryOperator;
 
 import org.junit.jupiter.api.AfterEach;
@@ -29,6 +30,7 @@ import com.sideproject.stockledger.dto.CashAccountForm;
 import com.sideproject.stockledger.dto.LoanForm;
 import com.sideproject.stockledger.dto.LoanMovementForm;
 import com.sideproject.stockledger.dto.OpeningForm;
+import com.sideproject.stockledger.dto.LoanCard;
 import com.sideproject.stockledger.dto.PrincipalForm;
 import com.sideproject.stockledger.dto.RateVersionForm;
 import com.sideproject.stockledger.entity.AppUser;
@@ -262,6 +264,29 @@ class LoanServiceTest {
 				new LoanMovementForm(today, new BigDecimal("400001")), null)).isInstanceOf(CashValidationException.class)
 			.hasMessage("這樣之後的剩餘本金會變成負數");
 		assertThat(service.remainingPrincipal(service.find(pledge.getId()), today)).isEqualByComparingTo("300000");
+	}
+
+	/**
+	 * 資金來源的借款卡片依「下一次要還的日子」由近到遠排（使用者 2026-12-03 在設計畫布決定）；已還清的排最後。
+	 * 每月固定還款看下次扣款日，到期一次還看到期日，每月繳息看下次繳息日。
+	 */
+	@Test
+	void fundingCardsSortedByRepaymentDate() {
+		Loan paid = service.create(new LoanForm("還清的", LoanType.PLEDGE, "玉山銀行", LoanOrigin.EXISTING,
+				new BigDecimal("100000"), today, new BigDecimal("100000"), new BigDecimal("3"), null, settlement, 25,
+				null, null, null));
+		service.repay(paid.getId(), new PrincipalForm(today, new BigDecimal("100000"), settlement));
+		service.create(new LoanForm("信貸", LoanType.CREDIT, "土地銀行", LoanOrigin.NEW, null, today.minusDays(2),
+				new BigDecimal("400000"), new BigDecimal("2.5"), bank, bank, 5, 60, thisMonth.plusMonths(2), null));
+		service.create(new LoanForm("質押A", LoanType.PLEDGE, "玉山銀行", LoanOrigin.EXISTING,
+				new BigDecimal("400000"), today, new BigDecimal("400000"), new BigDecimal("3"), null, settlement, 25,
+				null, null, null));
+
+		List<LoanCard> cards = service.fundingView().loans();
+
+		assertThat(cards).extracting(LoanCard::name).containsExactly("質押A", "信貸", "還清的");
+		assertThat(cards.get(1).repaymentDate()).isEqualTo(thisMonth.plusMonths(2).atDay(5));
+		assertThat(cards.get(2).repaymentDate()).isNull();
 	}
 
 	/** 新撥款的信貸：撥款日改成銀行實際入帳日（晚於起算日），攤還表照樣算（審查 Important 5）。 */

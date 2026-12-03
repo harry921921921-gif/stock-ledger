@@ -22,7 +22,7 @@ import com.sideproject.stockledger.calculator.MonthlyNetWorthChange;
  * @param assetRing          資產組成圓環：股票、現金
  * @param fundingRing        總資產由誰出錢：每筆還沒還清的借款＋淨資產
  * @param holdingRing        持股比例圓環（有市值的持股，市值大的在前）
- * @param changeBars         本月淨資產變動拆解的每一項與條狀長度
+ * @param changeItems        本月淨資產變動拆解的每一項（名稱與金額）
  * @param flows              本月資金移動（只改變資產形式的事件）
  * @param holdings           持股報酬表（同股票頁）
  * @param dueReminders       到期提醒
@@ -32,7 +32,7 @@ public record OverviewView(BigDecimal netWorth, BigDecimal totalAssets, BigDecim
 		BigDecimal totalDebt, BigDecimal weightedRatePercent, BigDecimal leveragePercent, YearMonth month,
 		YearMonth previousMonth, YearMonth nextMonth, MonthlyNetWorthChange monthChange,
 		BigDecimal stockReturnPercent, BigDecimal loanNetGain, AccountMaintenance account, NextPayment nextPayment,
-		List<Slice> assetRing, List<Slice> fundingRing, List<Slice> holdingRing, List<ChangeBar> changeBars,
+		List<Slice> assetRing, List<Slice> fundingRing, List<Slice> holdingRing, List<ChangeItem> changeItems,
 		List<UnfilledPeriod> reminders, List<FlowRow> flows, List<HoldingRow> holdings, LocalDate priceDate,
 		List<DueReminder> dueReminders, List<PageNotice> notices) {
 
@@ -58,8 +58,8 @@ public record OverviewView(BigDecimal netWorth, BigDecimal totalAssets, BigDecim
 	public record NextPayment(String loanName, LocalDate date, BigDecimal amount, String accountName) {
 	}
 
-	/** 淨資產變動拆解的一項。barPercent：|金額| ÷ 最大那一項的 |金額| × 100。 */
-	public record ChangeBar(String label, BigDecimal amount, BigDecimal barPercent) {
+	/** 淨資產變動拆解的一項：名稱與金額（減項是負數）。 */
+	public record ChangeItem(String label, BigDecimal amount) {
 	}
 
 	/** 本月資金移動的一類（例如「買進股票」）與金額合計（正數）。 */

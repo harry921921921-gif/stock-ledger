@@ -45,4 +45,36 @@ public record LoanCard(Long id, String name, String bank, String typeLabel, Stri
 		BigDecimal maintenancePercent, String maintenanceLevel, BigDecimal warnPercent, BigDecimal callPercent,
 		String repaymentLabel, BigDecimal monthlyPayment, LocalDate dueDate, Integer daysToDue, BigDecimal amountAtDue,
 		BigDecimal accruedInterest, boolean dueSoon, boolean collateralReleased, boolean settle) {
+
+	/** 收合小卡上「下一次要還」的種類（使用者 2026-12-03 決定小卡只顯示金額與還款時間）；已還清或沒有日期時為 null。 */
+	public String repaymentKind() {
+		if (paidOff) {
+			return null;
+		}
+		if (monthlyPayment != null) {
+			return nextDue == null ? null : "下次扣款";
+		}
+		if (dueDate != null) {
+			return "到期要還";
+		}
+		return nextDue == null ? null : "下次繳息";
+	}
+
+	/** 下一次要還的日子：每月固定還款＝下次扣款日、有到期日＝到期日、每月繳息＝下次繳息日；已還清為 null。 */
+	public LocalDate repaymentDate() {
+		String kind = repaymentKind();
+		if (kind == null) {
+			return null;
+		}
+		return "到期要還".equals(kind) ? dueDate : nextDue;
+	}
+
+	/** 下一次要還的金額（跟 {@link #repaymentDate()} 同一次）：到期要還是本金＋利息估計，其他是下次扣款／繳息金額。 */
+	public BigDecimal repaymentAmount() {
+		String kind = repaymentKind();
+		if (kind == null) {
+			return null;
+		}
+		return "到期要還".equals(kind) ? amountAtDue : nextAmount;
+	}
 }

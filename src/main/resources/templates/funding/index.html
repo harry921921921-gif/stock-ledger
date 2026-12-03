@@ -32,7 +32,6 @@
 			<div class="stat-card">
 				<span class="stat-label">總負債</span>
 				<span class="stat-value" th:text="${@money.plain(v.totalDebt())}">800,000</span>
-				<span class="stat-note">所有借款今天的剩餘本金</span>
 			</div>
 			<div class="stat-card">
 				<span class="stat-label">加權平均利率</span>
@@ -77,7 +76,16 @@
 
 
 		<section class="account-grid">
-			<div class="account-card" th:each="c : ${v.loans()}" th:id="|loan-${c.id()}|">
+			<!--/* 借款小卡片（使用者 2026-12-03）：收合時只看下一次要還的金額與日期，點開看完整資訊；順序由 LoanService 依還款日排好 */-->
+			<details class="account-card loan-fold" th:each="c : ${v.loans()}" th:id="|loan-${c.id()}|">
+				<summary class="loan-summary">
+					<strong th:text="${c.name()}">土銀信貸</strong>
+					<span class="badge" th:if="${c.paidOff()}">已還清</span>
+					<span class="badge badge-warn" th:if="${c.dueSoon()}" th:text="${c.daysToDue() < 0} ? '已過期' : '快到期'">快到期</span>
+					<span class="loan-sum-amt" th:if="${c.repaymentAmount() != null}"><span class="muted small" th:text="${c.repaymentKind()}">下次扣款</span>
+						<span class="mono" th:text="${c.repaymentKind() == '下次扣款'} ? ${@money.plain(c.repaymentAmount())} : |約 ${@money.plain(c.repaymentAmount())}|">5,133</span></span>
+					<span class="loan-sum-date mono" th:if="${c.repaymentDate() != null}" th:text="${c.repaymentDate()}">2026-12-26</span>
+				</summary>
 				<div class="account-card-header">
 					<strong th:text="${c.name()}">土銀信貸</strong>
 					<span class="badge" th:text="${c.repaymentLabel()}">每月固定還款</span>
@@ -199,7 +207,7 @@
 							th:attr="aria-label=|作廢 ${c.name()} 的原因|">
 					<button type="submit" class="btn btn-secondary" data-busy-text="作廢中…">作廢借款</button>
 				</form>
-			</div>
+			</details>
 		</section>
 	</main>
 </div>

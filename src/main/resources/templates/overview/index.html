@@ -183,17 +183,26 @@
 		<div class="flex-row">
 			<section class="panel grow" aria-label="淨資產變動拆解">
 				<h2 th:text="|${v.month()} 淨資產變動拆解|">2026-11 淨資產變動拆解</h2>
-				<div class="bars">
-					<div class="bar-row" th:each="b : ${v.changeBars()}">
-						<span class="muted" th:text="${b.label()}">股價漲跌（帳面）</span>
-						<div class="bar-track"><div class="bar" th:classappend="${b.amount().signum() < 0} ? 'down' : 'up'" th:style="|width: ${b.barPercent()}%|"></div></div>
-						<span class="num" th:classappend="${b.amount().signum() < 0} ? 'negative' : (${b.amount().signum() > 0} ? 'positive' : '')"
-								th:text="${@money.signed(b.amount())}">−181,420</span>
+				<div class="change-layout" th:with="total=${v.monthChange().total()}">
+					<div>
+						<ul class="ledger-list">
+							<li th:each="c : ${v.changeItems()}" th:classappend="${c.amount().signum() == 0} ? 'zero'">
+								<span th:text="${c.label()}">股價漲跌（帳面）</span><span class="dots"></span>
+								<span class="num" th:classappend="${c.amount().signum() < 0} ? 'negative' : (${c.amount().signum() > 0} ? 'positive' : '')"
+										th:text="${@money.signed(c.amount())}">−181,420</span>
+							</li>
+						</ul>
+						<div class="ledger-total"><span>合計</span>
+							<span class="num" th:classappend="${total.signum() < 0} ? 'negative' : 'positive'"
+									th:text="${@money.signed(total)}">−183,773</span></div>
+					</div>
+					<div class="change-doodle">
+						<svg th:replace="~{fragments/doodles :: piggy}"></svg>
+						<p class="caption" th:if="${total.signum() > 0}">這個月小豬多吃了 <b class="positive" th:text="${@money.signed(total)}">+17,459</b></p>
+						<p class="caption" th:if="${total.signum() < 0}">這個月小豬瘦了 <b class="negative" th:text="${@money.signed(total)}">−871</b></p>
+						<p class="caption" th:if="${total.signum() == 0}">這個月小豬沒有變胖也沒有變瘦</p>
 					</div>
 				</div>
-				<div class="bar-total"><span>合計</span>
-					<span class="num" th:classappend="${v.monthChange().total().signum() < 0} ? 'negative' : 'positive'"
-							th:text="${@money.signed(v.monthChange().total())}">−183,773</span></div>
 				<p class="muted small">借款撥款、還本金、買賣股票、帳戶互轉只改變資產形式，不算變動。系統開始抓股價以前的漲跌不算在任何月份。</p>
 				<details class="card-details">
 					<summary th:text="|${v.month()} 資金移動|">2026-11 資金移動</summary>

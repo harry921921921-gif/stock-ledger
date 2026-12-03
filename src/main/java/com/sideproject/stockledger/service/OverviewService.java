@@ -22,7 +22,7 @@ import com.sideproject.stockledger.dto.FundingView;
 import com.sideproject.stockledger.dto.HoldingRow;
 import com.sideproject.stockledger.dto.LoanCard;
 import com.sideproject.stockledger.dto.OverviewView;
-import com.sideproject.stockledger.dto.OverviewView.ChangeBar;
+import com.sideproject.stockledger.dto.OverviewView.ChangeItem;
 import com.sideproject.stockledger.dto.OverviewView.DueReminder;
 import com.sideproject.stockledger.dto.OverviewView.FlowRow;
 import com.sideproject.stockledger.dto.OverviewView.NextPayment;
@@ -89,7 +89,7 @@ public class OverviewService {
 				month.isAfter(EARLIEST) ? month.minusMonths(1) : null, month.equals(current) ? null : month.plusMonths(1),
 				change, stocks.returnPercent(), loanNetGain, funding.account(), nextPayment(funding.loans()),
 				assetRing(assets.stockValue(), assets.cash()), fundingRing(funding.loans(), netWorth),
-				holdingRing(stocks.holdings()), changeBars(change),
+				holdingRing(stocks.holdings()), changeItems(change),
 				assets.reminders(), flows(month), stocks.holdings(), stocks.priceDate(),
 				funding.loans().stream()
 					.filter(LoanCard::dueSoon)
@@ -144,16 +144,11 @@ public class OverviewService {
 	}
 
 	/** 淨資產變動拆解：利息、支出是減項，畫面顯示負數。 */
-	static List<ChangeBar> changeBars(MonthlyNetWorthChange c) {
-		List<String> labels = List.of("股價漲跌（帳面）", "賣出損益", "配息（已扣二代健保）", "利息", "存入", "支出", "餘額調整");
-		List<BigDecimal> amounts = List.of(c.priceChange(), c.realized(), c.dividends(), c.interest().negate(),
-				c.deposits(), c.withdrawals().negate(), c.adjustments());
-		List<BigDecimal> bars = ChartScaleCalculator.bars(amounts);
-		List<ChangeBar> rows = new ArrayList<>();
-		for (int i = 0; i < labels.size(); i++) {
-			rows.add(new ChangeBar(labels.get(i), amounts.get(i), bars.get(i)));
-		}
-		return rows;
+	static List<ChangeItem> changeItems(MonthlyNetWorthChange c) {
+		return List.of(new ChangeItem("股價漲跌（帳面）", c.priceChange()), new ChangeItem("賣出損益", c.realized()),
+				new ChangeItem("配息（已扣二代健保）", c.dividends()), new ChangeItem("利息", c.interest().negate()),
+				new ChangeItem("存入", c.deposits()), new ChangeItem("支出", c.withdrawals().negate()),
+				new ChangeItem("餘額調整", c.adjustments()));
 	}
 
 	private static Slice slice(String label, BigDecimal amount, Segment s, String tone, LoanCard loan,

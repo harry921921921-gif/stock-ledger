@@ -1,6 +1,8 @@
 /* 介面 A「終端機」（DR-073，取代 DR-012 的「穩健明亮」）：深色、等寬數字、1px 細線分格、不用圓角／漸層／陰影。
    規範：docs/superpowers/specs/2026-11-26-terminal-style-design.md。class 名稱沿用舊版，各頁 HTML 不用改。
    紅綠只用在漲跌（漲紅跌綠）；低於提醒線＝黃、追繳與錯誤＝橘、一般訊息＝琥珀。 */
+/* 正式主題「手帳・薄荷」（DR-076）疊在介面 A 上面：拿掉這一行就回到介面 A */
+@import url("theme-techo.css");
 :root {
 	--bg: #0A0C0F;
 	--surface: #0F1318;
@@ -176,6 +178,17 @@ input.field-invalid, select.field-invalid { border-color: var(--call); }
 .page-header .btn { flex: none; white-space: nowrap; }
 .page-header p { margin: 0; font-size: 13px; }
 .header-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+/* 「記一筆 ▼」下拉選單（股票頁）：點開才列出各種紀錄，省版面 */
+.action-menu { position: relative; flex: none; }
+.action-menu > summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; }
+.action-menu > summary::-webkit-details-marker { display: none; }
+.action-menu .caret { display: inline-block; font-size: 11px; transition: transform 0.15s; }
+.action-menu[open] .caret { transform: rotate(180deg); }
+.action-menu-list { position: absolute; right: 0; top: calc(100% + 8px); z-index: 20; min-width: 200px; background: var(--surface); border: 1px solid var(--line-strong); padding: 6px 0; }
+.action-menu-list h4 { margin: 6px 16px 2px; font-size: 12px; font-weight: 400; color: var(--muted); }
+.action-menu-list a { display: block; padding: 9px 16px; color: var(--text); text-decoration: none; }
+.action-menu-list a:hover { background: var(--surface-2); color: var(--accent-hover); }
+.action-menu-list hr { border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
 .content .panel h2:first-child { margin-top: 0; }
 .panel + .panel { margin-top: 16px; }
 .voided-row td { color: var(--muted); }
@@ -209,6 +222,20 @@ input.field-invalid, select.field-invalid { border-color: var(--call); }
 details summary { cursor: pointer; color: var(--accent); }
 .history { margin: 8px 0 0; padding-left: 18px; line-height: 1.8; font-size: 13px; }
 .badge { display: inline-block; padding: 0 6px; border: 1px solid var(--line-strong); color: var(--muted); font-size: 12px; line-height: 1.6; }
+.badge-warn { border-color: var(--warn); color: var(--warn); }
+/* 借款小卡片（資金來源）：收合時只看名稱、下一次要還的金額與日期，點開看完整資訊 */
+.loan-fold > summary { list-style: none; cursor: pointer; display: grid; grid-template-columns: auto 1fr auto; align-items: baseline; column-gap: 8px; row-gap: 6px; }
+.loan-fold > summary::-webkit-details-marker { display: none; }
+.loan-fold > summary > strong { grid-column: 1; }
+.loan-fold > summary > .badge { grid-column: 2; justify-self: start; }
+.loan-fold > summary::after { content: "展開 ▸"; grid-column: 3; grid-row: 1; color: var(--muted); font-size: 12px; }
+.loan-fold[open] > summary::after { content: "收合 ▾"; }
+.loan-sum-amt, .loan-sum-date { grid-column: 1 / -1; }
+.loan-sum-amt .mono { font-size: 22px; color: var(--text); }
+.loan-sum-date { color: var(--muted); }
+.loan-fold[open] > summary { border-bottom: 1px solid var(--line); padding-bottom: 8px; margin-bottom: 8px; }
+.account-grid { align-items: start; }
+.loan-fold .account-card-header > strong { display: none; }
 
 /* ---------- 使用者管理 ---------- */
 .inline-form { display: flex; gap: 8px; align-items: center; }
@@ -463,6 +490,7 @@ h3.sub { font-size: 13px; font-weight: 400; margin: 0 0 10px; }
 	/* 標題旁的按鈕換到標題下方，不要擠成一直排 */
 	.page-header { flex-wrap: wrap; align-items: flex-start; }
 	.header-actions { justify-content: flex-start; }
+	.action-menu-list { right: auto; left: 0; }
 	.two-column { grid-template-columns: 1fr; }
 	.two { grid-template-columns: 1fr; }
 	.summary { grid-template-columns: 1fr; }

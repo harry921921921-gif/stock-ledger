@@ -50,6 +50,9 @@ public class TotalAssetsService {
 
 	private static final int RECENT_COUNT = 10;
 
+	/** 資產配置裡現金帳戶合成的那一列。 */
+	static final String CASH_LABEL = "現金";
+
 	private static final int MAX_SEARCH_LENGTH = 50;
 
 	private final CashAccountService accounts;
@@ -88,14 +91,13 @@ public class TotalAssetsService {
 				BigDecimal::add);
 		BigDecimal total = cash.add(stockValue);
 
+		// 每檔股票一列；所有現金帳戶合成一列「現金」（各帳戶在下面的帳戶卡片分開列）
+		Stream<AllocationRow> cashRow = myAccounts.isEmpty() ? Stream.empty()
+				: Stream.of(new AllocationRow(CASH_LABEL, cash, share(cash, total)));
 		List<AllocationRow> allocation = Stream.concat(
-				holdings.stream().map(h -> new AllocationRow(h.label(), h.value(), share(h.value(), total))),
-				myAccounts.stream()
-					.map(a -> new AllocationRow(a.getName(), balanceOf(ledger, a.getId()), share(balanceOf(ledger, a.getId()), total))))
+				holdings.stream().map(h -> new AllocationRow(h.label(), h.value(), share(h.value(), total))), cashRow)
 			.sorted(Comparator.comparing(AllocationRow::amount).reversed().thenComparing(AllocationRow::name))
 			.toList();
-		AllocationRow largest = allocation.isEmpty() || allocation.get(0).amount().signum() <= 0 ? null
-				: allocation.get(0);
 
 		List<AccountCard> cards = myAccounts.stream().map(a -> card(a, ledger, events, today)).toList();
 		MonthlyNetWorthChange monthChange = monthChange(events, YearMonth.from(today));
@@ -104,7 +106,7 @@ public class TotalAssetsService {
 			.toList(), myAccounts, ledger);
 
 		return new TotalAssetsView(total, stockValue, pledgedValue(holdings), cash, myAccounts.size(), share(cash, total), monthChange,
-				allocation, largest, cards, recent, recurringItems.overdueReminders());
+				allocation, cards, recent, recurringItems.overdueReminders());
 	}
 
 	/** 質押中的股票市值：Σ 質押中擔保股數 × 最新收盤價；沒有收盤價的那檔不算（只是另外標示，不影響總資產）。 */

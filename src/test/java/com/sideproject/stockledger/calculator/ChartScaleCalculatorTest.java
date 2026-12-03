@@ -60,16 +60,6 @@ class ChartScaleCalculatorTest {
 		assertThat(now.y()).isEqualByComparingTo("22.62");
 	}
 
-	/** 漲跌條：|值| ÷ 最大那一項的 |值| × 100；全部是 0 時都是 0。 */
-	@Test
-	void barsRelativeToLargest() {
-		List<BigDecimal> bars = ChartScaleCalculator.bars(List.of(bd("-181420"), bd("-2353"), BigDecimal.ZERO));
-		assertThat(bars.get(0)).isEqualByComparingTo("100");
-		assertThat(bars.get(1)).isEqualByComparingTo("1.30");
-		assertThat(bars.get(2)).isEqualByComparingTo("0");
-		assertThat(ChartScaleCalculator.bars(List.of(BigDecimal.ZERO))).containsExactly(BigDecimal.ZERO);
-	}
-
 	/** 負數（例如透支的帳戶）當成 0，不畫；全部是 0 時每段都是 0。 */
 	@Test
 	void ringIgnoresNegativeAndEmpty() {

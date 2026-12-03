@@ -54,15 +54,6 @@ public final class ChartScaleCalculator {
 				BigDecimal.valueOf(GAUGE_CY - GAUGE_R * Math.sin(angle)).setScale(2, RoundingMode.HALF_UP));
 	}
 
-	/** 漲跌條的長度：|值| ÷ 最大那一項的 |值| × 100；最大是 0 時全部是 0。 */
-	public static List<BigDecimal> bars(List<BigDecimal> values) {
-		BigDecimal max = values.stream().map(BigDecimal::abs).reduce(BigDecimal.ZERO, BigDecimal::max);
-		return values.stream()
-			.map(v -> max.signum() == 0 ? BigDecimal.ZERO
-					: v.abs().multiply(HUNDRED).divide(max, 2, RoundingMode.HALF_UP))
-			.toList();
-	}
-
 	/** 圓環：每個值占總和的比例。負數當成 0；總和是 0 時每段都是 0。 */
 	public static List<Segment> ring(List<BigDecimal> values) {
 		BigDecimal total = values.stream().map(v -> v.max(BigDecimal.ZERO)).reduce(BigDecimal.ZERO, BigDecimal::add);
