@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" xmlns:th="http://www.thymeleaf.org">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>股票分割 · 台股資產帳本</title>
+	<link rel="stylesheet" th:href="@{/css/app.css}">
+	<script th:src="@{/js/app.js}" defer></script>
+</head>
+<body>
+<!-- 股票分割（DR-058）：規則都在 StockSplitService，這裡只放欄位 -->
+<div class="app">
+	<aside th:replace="~{fragments/layout :: sidebar('stocks')}"></aside>
+	<main class="content">
+		<p class="breadcrumb"><a th:href="@{/stocks}">股票</a></p>
+		<h1>股票分割</h1>
+		<p class="muted">ETF 或股票「一股拆成好幾股」時記一筆（例如 00662 在 2026-11-17 一股拆成五股）。持股會乘上比例、總成本不變，
+			所以平均成本變成原本的幾分之一；這檔拿去質押的擔保股數也會一起乘上比例。不扣任何帳戶的錢，也不算配股。</p>
+
+		<form class="form-card" method="post" th:object="${form}" th:action="@{/stocks/split}">
+			<p class="alert alert-error" th:if="${#fields.hasErrors('*')}" th:each="e : ${#fields.errors('*')}" th:text="${e}">錯誤訊息</p>
+			<input type="hidden" name="formToken" th:value="${formToken}">
+
+			<label for="stockCode">股票代號</label>
+			<input id="stockCode" type="text" th:field="*{stockCode}" maxlength="10" placeholder="例如：00662" required>
+
+			<label for="date">分割後恢復交易的日期</label>
+			<input id="date" type="date" th:field="*{date}" required>
+			<p class="hint muted">這天以前（含當天）記的持股都會乘上比例；之後買的已經是分割後的股數，不會再乘。</p>
+
+			<label for="ratio">一股變成幾股</label>
+			<input id="ratio" type="number" min="2" max="100" th:field="*{ratio}" placeholder="一股拆成五股填 5" required>
+
+			<div class="form-actions">
+				<button type="submit" class="btn btn-primary" data-busy-text="儲存中…">儲存</button>
+				<a class="btn btn-secondary" th:href="@{/stocks}">取消</a>
+			</div>
+		</form>
+	</main>
+</div>
+</body>
+</html>

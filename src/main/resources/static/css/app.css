@@ -1,0 +1,497 @@
+/* 介面 A「終端機」（DR-073，取代 DR-012 的「穩健明亮」）：深色、等寬數字、1px 細線分格、不用圓角／漸層／陰影。
+   規範：docs/superpowers/specs/2026-11-26-terminal-style-design.md。class 名稱沿用舊版，各頁 HTML 不用改。
+   紅綠只用在漲跌（漲紅跌綠）；低於提醒線＝黃、追繳與錯誤＝橘、一般訊息＝琥珀。 */
+/* 正式主題「手帳・薄荷」（DR-076）疊在介面 A 上面：拿掉這一行就回到介面 A */
+@import url("theme-techo.css");
+:root {
+	--bg: #0A0C0F;
+	--surface: #0F1318;
+	--surface-2: #161C23;
+	--line: #1E252D;
+	--line-strong: #2A333D;
+	--text: #DCE3EA;
+	--muted: #8D99A6;
+	--accent: #F5A524;
+	--accent-hover: #FFC566;
+	--up: #FF6B6B;
+	--down: #34D399;
+	--warn: #F5C542;
+	--warn-bg: #1A170A;
+	--call: #FF8A3D;
+	--call-bg: #1A1209;
+	--asset: #3B82F6;
+	--asset-2: #E2E8F0;
+	--debt-1: #F5A524;
+	--debt-2: #A78BFA;
+	--debt-3: #22D3EE;
+	--debt-4: #F472B6;
+	/* 數字字型：S1 還沒決定要不要放 JetBrains Mono 字型檔；沒有時用電腦內建的等寬字 */
+	--mono: "JetBrains Mono", "Cascadia Mono", Consolas, Menlo, "Liberation Mono", monospace;
+	--sans: "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", system-ui, sans-serif;
+	color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+
+body {
+	margin: 0;
+	background: var(--bg);
+	color: var(--text);
+	font-family: var(--sans);
+	font-size: 14px;
+	line-height: 1.6;
+}
+
+a { color: var(--accent); }
+a:hover { color: var(--accent-hover); }
+h1 { font-size: 24px; margin: 0 0 8px; font-weight: 700; }
+.muted { color: var(--muted); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* ---------- 版面：上方選單（手機改底部） ---------- */
+.app { display: flex; flex-direction: column; min-height: 100vh; }
+
+.topbar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 12px 28px;
+	padding: 10px 24px;
+	border-bottom: 1px solid var(--line);
+	background: var(--bg);
+}
+.brand { font-family: var(--mono); font-weight: 700; letter-spacing: 0.08em; color: var(--accent); }
+.brand-cursor { opacity: 0.9; }
+.main-nav { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.nav-item {
+	display: block;
+	padding: 8px 12px;
+	color: var(--text);
+	text-decoration: none;
+}
+a.nav-item:hover { color: var(--accent-hover); background: var(--surface-2); }
+.nav-item.active { background: var(--accent); color: var(--bg); font-weight: 700; }
+a.nav-item.active:hover { background: var(--accent-hover); color: var(--bg); }
+.nav-item.disabled { color: var(--line-strong); cursor: default; }
+.nav-more { display: none; position: relative; }
+.nav-more summary { list-style: none; cursor: pointer; }
+.nav-more summary::-webkit-details-marker { display: none; }
+.nav-more.active > summary { color: var(--accent); font-weight: 700; }
+.nav-more-menu {
+	position: absolute;
+	right: 0;
+	bottom: 100%;
+	min-width: 160px;
+	background: var(--surface);
+	border: 1px solid var(--line-strong);
+	display: flex;
+	flex-direction: column;
+}
+.nav-more-menu a, .nav-more-menu .btn-link { display: block; padding: 12px 16px; color: var(--text); text-decoration: none; text-align: left; width: 100%; }
+.nav-more-menu a:hover, .nav-more-menu .btn-link:hover { background: var(--surface-2); color: var(--accent-hover); }
+.nav-more-menu form { margin: 0; border-top: 1px solid var(--line); }
+.sidebar-footer { margin-left: auto; display: flex; align-items: center; gap: 16px; }
+.sidebar-footer .user { display: flex; flex-direction: column; line-height: 1.3; text-align: right; font-size: 13px; }
+.sidebar-footer .user small { font-family: var(--mono); font-size: 12px; }
+.sidebar-footer form { margin: 0; }
+
+.content { flex: 1; width: 100%; max-width: 1440px; margin: 0 auto; padding: 24px; min-width: 0; }
+
+/* ---------- 按鈕與表單 ---------- */
+.btn {
+	border: 1px solid transparent;
+	border-radius: 0;
+	padding: 8px 16px;
+	font: inherit;
+	cursor: pointer;
+	line-height: 1.4;
+}
+.btn-primary { background: var(--accent); color: var(--bg); font-weight: 700; }
+.btn-primary:hover { background: var(--accent-hover); color: var(--bg); }
+.btn-block { width: 100%; }
+.btn:disabled { opacity: 0.5; cursor: progress; }
+.btn-link { background: none; border: none; color: var(--muted); padding: 4px 0; }
+.btn-link:hover { color: var(--accent-hover); }
+.btn-secondary { background: transparent; border-color: var(--line-strong); color: var(--text); padding: 6px 12px; }
+.btn-secondary:hover { border-color: var(--accent); color: var(--accent-hover); }
+a.btn { display: inline-block; text-decoration: none; }
+a.btn-primary, a.btn-primary:hover { color: var(--bg); }
+a.btn-secondary { color: var(--text); }
+/* 作廢可以復原，所以用橘色細框，不用紅（紅色只代表漲） */
+form[data-confirm] .btn-secondary { border-color: var(--call); color: var(--call); }
+form[data-confirm] .btn-secondary:hover { background: var(--call-bg); color: var(--call); }
+
+label { display: block; font-weight: 700; margin: 14px 0 6px; font-size: 13px; }
+input[type="text"], input[type="password"], input[type="date"], input[type="number"], input[type="month"], select, textarea {
+	width: 100%;
+	padding: 8px 10px;
+	border: 1px solid var(--line-strong);
+	border-radius: 0;
+	font: inherit;
+	background: var(--bg);
+	color: var(--text);
+}
+input[type="number"], input[type="date"], input[type="month"] { font-family: var(--mono); }
+input::placeholder { color: var(--muted); opacity: 0.7; }
+input:focus, select:focus, textarea:focus { outline: 1px solid var(--accent); outline-offset: 0; border-color: var(--accent); }
+input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
+label.checkbox { font-weight: 400; display: flex; gap: 8px; align-items: center; margin: 14px 0 20px; }
+input.field-invalid, select.field-invalid { border-color: var(--call); }
+.field-error { color: var(--call); margin: 6px 0 0; font-size: 13px; }
+
+/* 訊息：左邊 3px 色條＋等寬小標 */
+.alert {
+	position: relative;
+	padding: 10px 14px 10px 64px;
+	margin: 12px 0 0;
+	border: 1px solid var(--line-strong);
+	border-left: 3px solid var(--accent);
+	background: var(--surface);
+	font-size: 13px;
+}
+.alert::before { position: absolute; left: 14px; top: 10px; font-family: var(--mono); font-weight: 700; font-size: 12px; }
+.alert-info { border-left-color: var(--accent); }
+.alert-info::before { content: "INFO"; color: var(--accent); }
+.alert-warning { border-left-color: var(--warn); background: var(--warn-bg); }
+.alert-warning::before { content: "WARN"; color: var(--warn); }
+.alert-error { border-left-color: var(--call); background: var(--call-bg); }
+.alert-error::before { content: "ERR"; color: var(--call); }
+.alert a { white-space: nowrap; }
+
+/* ---------- 登入頁 ---------- */
+.login-page { display: flex; align-items: center; justify-content: center; min-height: 100vh; padding: 16px; }
+.login-card {
+	width: 100%;
+	max-width: 380px;
+	background: var(--surface);
+	border: 1px solid var(--line);
+	border-top: 3px solid var(--accent);
+	padding: 32px 28px;
+}
+.login-card .brand { font-size: 22px; margin: 0; }
+
+/* ---------- 設定頁：表格、表單 ---------- */
+.breadcrumb { margin: 0 0 8px; color: var(--muted); font-size: 13px; }
+.breadcrumb a { color: var(--muted); }
+.breadcrumb a:hover { color: var(--accent-hover); }
+.page-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.page-header .btn { flex: none; white-space: nowrap; }
+.page-header p { margin: 0; font-size: 13px; }
+.header-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+/* 「記一筆 ▼」下拉選單（股票頁）：點開才列出各種紀錄，省版面 */
+.action-menu { position: relative; flex: none; }
+.action-menu > summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; }
+.action-menu > summary::-webkit-details-marker { display: none; }
+.action-menu .caret { display: inline-block; font-size: 11px; transition: transform 0.15s; }
+.action-menu[open] .caret { transform: rotate(180deg); }
+.action-menu-list { position: absolute; right: 0; top: calc(100% + 8px); z-index: 20; min-width: 200px; background: var(--surface); border: 1px solid var(--line-strong); padding: 6px 0; }
+.action-menu-list h4 { margin: 6px 16px 2px; font-size: 12px; font-weight: 400; color: var(--muted); }
+.action-menu-list a { display: block; padding: 9px 16px; color: var(--text); text-decoration: none; }
+.action-menu-list a:hover { background: var(--surface-2); color: var(--accent-hover); }
+.action-menu-list hr { border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
+.content .panel h2:first-child { margin-top: 0; }
+.panel + .panel { margin-top: 16px; }
+.voided-row td { color: var(--muted); }
+.voided-row td.num { text-decoration: line-through; }
+.inline-form-compact { display: inline-flex; margin-left: 8px; }
+.two-column { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 16px; margin: 16px 0; }
+.two-column .panel + .panel { margin-top: 0; }
+.total-row td { font-weight: 700; border-top: 1px solid var(--line-strong); }
+.allocation-grid { display: grid; grid-template-columns: 1fr 160px; gap: 6px 12px; align-items: center; margin: 4px 0 8px; }
+
+.table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--line); font-size: 13px; }
+.table th, .table td { padding: 8px 12px; text-align: left; border-bottom: 1px solid var(--line); }
+.table th { background: var(--surface-2); color: var(--muted); font-weight: 400; font-size: 12px; border-bottom-color: var(--line-strong); }
+.table tbody tr:last-child td { border-bottom: none; }
+.table tbody tr:hover td { background: #121820; }
+.table .actions { text-align: right; }
+.num, .table .num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.table th.num { font-family: var(--sans); }
+
+.settings-list { list-style: none; padding: 0; margin: 16px 0; display: grid; gap: 1px; max-width: 560px; background: var(--line); border: 1px solid var(--line); }
+.settings-list a { display: block; padding: 14px 16px; background: var(--surface); color: var(--text); text-decoration: none; }
+.settings-list a:hover { background: var(--surface-2); color: var(--accent-hover); }
+
+.form-card { max-width: 520px; background: var(--surface); border: 1px solid var(--line); padding: 8px 20px 20px; }
+.form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin-top: 20px; }
+
+/* ---------- 費率頁 ---------- */
+.content h2 { margin: 28px 0 8px; font-size: 15px; font-weight: 700; }
+.content h3 { margin: 20px 0 8px; font-size: 14px; font-weight: 700; }
+.hint { margin: 6px 0 0; font-size: 12px; color: var(--muted); }
+details summary { cursor: pointer; color: var(--accent); }
+.history { margin: 8px 0 0; padding-left: 18px; line-height: 1.8; font-size: 13px; }
+.badge { display: inline-block; padding: 0 6px; border: 1px solid var(--line-strong); color: var(--muted); font-size: 12px; line-height: 1.6; }
+.badge-warn { border-color: var(--warn); color: var(--warn); }
+/* 借款小卡片（資金來源）：收合時只看名稱、下一次要還的金額與日期，點開看完整資訊 */
+.loan-fold > summary { list-style: none; cursor: pointer; display: grid; grid-template-columns: auto 1fr auto; align-items: baseline; column-gap: 8px; row-gap: 6px; }
+.loan-fold > summary::-webkit-details-marker { display: none; }
+.loan-fold > summary > strong { grid-column: 1; }
+.loan-fold > summary > .badge { grid-column: 2; justify-self: start; }
+.loan-fold > summary::after { content: "展開 ▸"; grid-column: 3; grid-row: 1; color: var(--muted); font-size: 12px; }
+.loan-fold[open] > summary::after { content: "收合 ▾"; }
+.loan-sum-amt, .loan-sum-date { grid-column: 1 / -1; }
+.loan-sum-amt .mono { font-size: 22px; color: var(--text); }
+.loan-sum-date { color: var(--muted); }
+.loan-fold[open] > summary { border-bottom: 1px solid var(--line); padding-bottom: 8px; margin-bottom: 8px; }
+.account-grid { align-items: start; }
+.loan-fold .account-card-header > strong { display: none; }
+
+/* ---------- 使用者管理 ---------- */
+.inline-form { display: flex; gap: 8px; align-items: center; }
+.inline-form input { width: 180px; padding: 6px 10px; }
+
+/* ---------- 數字卡（KPI） ---------- */
+.stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1px; margin: 16px 0; background: var(--line); border: 1px solid var(--line); }
+.stat-card { background: var(--surface); padding: 16px 18px; display: flex; flex-direction: column; gap: 4px; }
+.stat-label { color: var(--muted); font-size: 12px; }
+.stat-value { font-family: var(--mono); font-size: 30px; font-weight: 500; font-variant-numeric: tabular-nums; line-height: 1.3; }
+.stat-note { font-size: 12px; color: var(--muted); }
+.account-card, .panel { background: var(--surface); border: 1px solid var(--line); padding: 18px; }
+.panel { margin: 16px 0; }
+.account-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; margin: 16px 0; }
+.account-card { display: flex; flex-direction: column; gap: 8px; }
+.account-card .stat-value { font-size: 22px; }
+.account-head { display: flex; justify-content: space-between; gap: 8px; }
+/* 漲跌：漲（賺、增加）紅、跌（賠、減少）綠——台股慣例（DR-073） */
+.negative { color: var(--down); }
+.positive { color: var(--up); }
+.voided { color: var(--muted); text-decoration: line-through; }
+.month-nav { display: flex; gap: 16px; align-items: center; margin: 12px 0; font-family: var(--mono); }
+.search-form { display: flex; gap: 8px; align-items: center; margin: 12px 0; }
+.search-form input { width: 260px; max-width: 100%; padding: 6px 10px; }
+.label-text { font-weight: 700; margin-right: 8px; }
+
+/* ---------- 固定收支頁 ---------- */
+.unfilled-row { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.unfilled-row:last-child { border-bottom: none; }
+.unfilled-row .inline-form input { width: 140px; }
+.table-scroll { overflow-x: auto; border: 1px solid var(--line); }
+.table-scroll .table { border: none; }
+/* 窄畫面時表格左右捲動，不要把名稱、日期擠成好幾行；第一欄（代號、名稱）固定在左邊 */
+.table-scroll .table { min-width: 720px; }
+.table-scroll .table th, .table-scroll .table td { white-space: nowrap; }
+.table-scroll .table th:first-child, .table-scroll .table td:first-child { position: sticky; left: 0; background: var(--surface); z-index: 1; }
+.table-scroll .table th:first-child { background: var(--surface-2); }
+
+/* ---------- 資金來源頁 ---------- */
+.account-card-header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.account-card-header h2 { margin: 0; }
+.loan-facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; margin: 12px 0; font-size: 13px; }
+.loan-facts dt { color: var(--muted); }
+.loan-facts dd { margin: 0; text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.card-actions { margin: 8px 0 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.card-subtitle { margin: 12px 0 0; font-size: 13px; }
+.card-details { margin: 8px 0 0; }
+.purchase-table { margin-top: 4px; font-size: 12px; }
+.purchase-table th, .purchase-table td { padding: 6px 8px; white-space: nowrap; }
+.card-details summary { cursor: pointer; color: var(--muted); }
+.card-details summary:hover { color: var(--accent-hover); }
+.card-details .inline-form { flex-wrap: wrap; margin-top: 8px; }
+.card-details .inline-form input { width: 140px; }
+.maintenance-ok { color: var(--text); }
+.maintenance-warn { color: var(--warn); font-weight: 700; }
+.maintenance-call { color: var(--call); font-weight: 700; }
+/* 借款值不值得：紅＝賺贏利息、綠＝還沒賺贏（漲紅跌綠）、灰＝還沒拿去投資 */
+.worth { margin: 12px 0 0; padding: 8px 12px; border: 1px solid var(--line); border-left: 3px solid var(--line-strong); background: var(--bg); }
+.worth .loan-facts { margin: 4px 0 0; }
+.worth-verdict { margin: 0; font-weight: 700; color: var(--muted); }
+.worth-beat { border-left-color: var(--up); }
+.worth-beat .worth-verdict, .worth-beat .worth-net { color: var(--up); }
+.worth-behind { border-left-color: var(--down); }
+.worth-behind .worth-verdict, .worth-behind .worth-net { color: var(--down); }
+
+/* ---------- 新增借款：還款方式與股票質押（DR-048） ---------- */
+.method-group { display: grid; gap: 1px; margin: 4px 0 12px; background: var(--line); border: 1px solid var(--line); }
+.method { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; margin: 0; background: var(--surface); cursor: pointer; font-weight: normal; }
+.method input { margin-top: 4px; width: auto; }
+.method strong { display: block; }
+.method small { color: var(--muted); }
+.method:has(input:checked) { box-shadow: inset 3px 0 0 var(--accent); background: var(--surface-2); }
+.checkbox-line { display: flex; gap: 8px; align-items: center; font-weight: normal; }
+.checkbox-line input { width: auto; margin: 0; }
+.collateral-box { margin: 8px 0 4px; padding: 10px 12px; border: 1px solid var(--line); background: var(--bg); }
+.collateral-table { font-size: 12px; }
+.collateral-table th, .collateral-table td { padding: 6px 8px; }
+.collateral-table input[type=number] { width: 90px; padding: 4px 6px; margin: 0; }
+.collateral-table input[type=checkbox] { width: auto; margin: 0; }
+.threshold-row { display: flex; gap: 12px; margin-top: 8px; }
+.threshold-row label { flex: 1; margin: 0; }
+
+/* ---------- 第一次使用引導（DR-050） ---------- */
+.wizard { max-width: 760px; }
+.stepper { display: flex; gap: 4px; list-style: none; padding: 0; margin: 0 0 20px; flex-wrap: wrap; font-family: var(--mono); }
+.stepper li { flex: 1; min-width: 80px; text-align: center; font-size: 13px; padding: 6px 4px; border-bottom: 3px solid var(--line-strong); color: var(--muted); }
+.stepper li.done { border-color: var(--muted); color: var(--text); }
+.stepper li.done::before { content: "✓ "; }
+.stepper li.now { border-color: var(--accent); color: var(--accent); font-weight: 700; }
+.step-actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
+.summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 16px 0; }
+.wizard .back { margin: 0 0 8px; }
+/* 引導：儲存前的確認區塊 */
+.confirm-box { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); padding: 16px 20px; margin: 16px 0; }
+.confirm-box h2 { margin: 0 0 4px; font-size: 16px; }
+.confirm-list { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 12px 0 20px; font-size: 13px; }
+.confirm-list dt { color: var(--muted); }
+.confirm-list dd { margin: 0; font-weight: 700; }
+.confirm-list dd.empty { color: var(--muted); font-weight: 400; }
+.confirm-list dd.confirm-warn { grid-column: 1 / -1; font-weight: 400; }
+.confirm-errors { list-style: none; padding: 0; margin: 12px 0 20px; }
+.confirm-warn { background: var(--call-bg); color: var(--call); border-left: 3px solid var(--call); padding: 8px 12px; margin: 8px 0 0; }
+.confirm-figures { border-top: 1px solid var(--line); padding-top: 12px; }
+.confirm-figures h3 { margin: 0 0 4px; font-size: 14px; }
+.dialog-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+/* 引導：已儲存清單、修改中的提示、兩欄並排 */
+.added { margin: 0 0 16px; padding: 10px 12px; background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--accent); }
+.added ul { margin: 4px 0 0; padding-left: 20px; }
+.added li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.added li .btn-link { padding: 0 4px; font-size: 13px; color: var(--accent); }
+.added li.editing { font-weight: 700; color: var(--accent); }
+.edit-note { background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--accent); padding: 8px 12px; margin: 12px 0; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+/* 引導：股票的資金來源表格 */
+.src-box { margin: 4px 0 12px; padding: 10px 12px; border: 1px solid var(--line); background: var(--bg); overflow-x: auto; }
+.src-table { font-size: 12px; margin: 0; }
+.src-table th, .src-table td { padding: 6px 8px; }
+.src-table select { padding: 4px 6px; margin: 0; }
+.src-table input[type=text] { width: 110px; padding: 4px 6px; margin: 0; }
+.src-actions { display: flex; gap: 16px; margin-top: 6px; }
+/* 引導的二選一（借款「有／沒有，略過」） */
+.choice { display: grid; gap: 1px; margin: 12px 0; background: var(--line); border: 1px solid var(--line); }
+.choice form { margin: 0; }
+.choice button { width: 100%; text-align: left; padding: 12px 14px; border: none; background: var(--surface); color: var(--text); cursor: pointer; font: inherit; }
+.choice button:hover { background: var(--surface-2); box-shadow: inset 3px 0 0 var(--accent); }
+.choice small { display: block; color: var(--muted); }
+.step-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
+
+/* 表單裡看不見的預設送出按鈕（按 Enter 時用它）：不能 display:none，否則瀏覽器不把它當預設按鈕 */
+.default-submit { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); border: 0; white-space: nowrap; }
+
+/* ---------- 圖表元件（設計文件 2026-11-26-terminal-style 第 5 節；位置由 Service 算好） ---------- */
+.mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.small { font-size: 12px; }
+.text { color: var(--text); }
+.warn { color: var(--warn); }
+.call { color: var(--call); }
+.big { font-size: 18px; }
+.flex-row { display: flex; flex-wrap: wrap; gap: 16px; margin: 16px 0; }
+.flex-row > .panel { margin: 0; min-width: 0; }
+.flex-row > .grow { flex: 999 1 560px; }
+.flex-row > .side { flex: 1 1 380px; }
+.panel-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 14px; }
+.content .panel-head h2 { margin: 0; }
+h3.sub { font-size: 13px; font-weight: 400; margin: 0 0 10px; }
+.month-links { display: flex; gap: 12px; }
+.page-footer { font-size: 12px; color: var(--muted); margin-top: 16px; }
+
+/* 顏色：資產藍、現金淺灰白、負債每筆不同色、淨資產灰、持股 6 色循環（紅綠只給漲跌） */
+.tone-asset { --tone: var(--asset); }
+.tone-asset-2 { --tone: var(--asset-2); }
+.tone-debt-1 { --tone: var(--debt-1); }
+.tone-debt-2 { --tone: var(--debt-2); }
+.tone-debt-3 { --tone: var(--debt-3); }
+.tone-debt-4 { --tone: var(--debt-4); }
+.tone-own { --tone: var(--line-strong); }
+.tone-h-1 { --tone: var(--asset); }
+.tone-h-2 { --tone: var(--debt-1); }
+.tone-h-3 { --tone: var(--debt-2); }
+.tone-h-4 { --tone: var(--debt-3); }
+.tone-h-5 { --tone: var(--debt-4); }
+.tone-h-6 { --tone: var(--asset-2); }
+.swatch { color: var(--tone); }
+
+/* 圓環圖 */
+.ring-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 24px; }
+.ring-block { display: flex; gap: 18px; align-items: center; }
+.ring { position: relative; width: 150px; height: 150px; flex: none; }
+.ring.big-ring { width: 160px; height: 160px; }
+.ring svg { width: 100%; height: 100%; display: block; }
+.ring .seg { fill: none; stroke: var(--tone); stroke-width: 6; }
+.ring-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 12px; }
+.ring-center .mono { font-size: 15px; }
+.legend { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 12px; min-width: 0; }
+.legend .mono { font-size: 13px; }
+.legend-note { padding-left: 16px; }
+.weight-list { flex: 1; }
+.weight-list li { display: grid; grid-template-columns: auto auto 1fr auto; gap: 8px; align-items: baseline; font-size: 13px; }
+
+/* 帳面損益列表 */
+.pl-row { display: grid; grid-template-columns: 1fr auto 72px; gap: 4px 14px; align-items: baseline; padding: 7px 0; border-bottom: 1px solid var(--surface-2); font-size: 13px; }
+.pl-row a { text-decoration: none; }
+.pl-row .badge { margin-left: 4px; }
+
+/* 維持率條：刻度 100%～200% */
+.ratio-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+.ratio-value { font-size: 30px; }
+.track { position: relative; height: 12px; background: var(--surface-2); margin: 6px 0; }
+.track-zone { position: absolute; top: 0; bottom: 0; }
+.call-zone { left: 0; background: #3A1E10; }
+.warn-zone { background: #2E2810; }
+.track-line { position: absolute; top: -3px; bottom: -3px; width: 2px; }
+.call-line { background: var(--call); }
+.warn-line { background: var(--warn); }
+.track-marker { position: absolute; top: -5px; width: 4px; height: 22px; margin-left: -2px; background: var(--text); }
+.track-scale { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
+.cell-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--line); border: 1px solid var(--line); margin: 14px 0 10px; }
+.cell-pair > div { background: var(--surface); padding: 10px; display: flex; flex-direction: column; }
+.call-details { margin-top: 10px; }
+.call-details summary { display: inline-block; padding: 2px 10px; border: 1px solid var(--call); color: var(--call); font-size: 12px; list-style: none; }
+.call-details summary::-webkit-details-marker { display: none; }
+.call-details > div { margin-top: 8px; padding: 8px 12px; border: 1px solid #3A2210; background: var(--call-bg); font-size: 12px; }
+.call-details p { margin: 4px 0; }
+
+/* 半圓儀表（資金來源頁） */
+.gauge { display: flex; flex-wrap: wrap; gap: 18px 28px; align-items: center; }
+.gauge svg { width: 220px; height: 124px; flex: none; }
+.gauge .arc { fill: none; stroke-width: 12; }
+.gauge .arc-call { stroke: #6B3418; }
+.gauge .arc-warn { stroke: #5C4E16; }
+.gauge .arc-ok { stroke: var(--surface-2); }
+.gauge .needle { stroke: var(--text); stroke-width: 3; stroke-linecap: square; }
+.gauge .tick-call { stroke: var(--call); stroke-width: 2; }
+.gauge .tick-warn { stroke: var(--warn); stroke-width: 2; }
+
+/* 淨資產變動拆解的漲跌條 */
+.bars { display: flex; flex-direction: column; gap: 8px; }
+.bar-row { display: grid; grid-template-columns: 150px 1fr 100px; gap: 10px; align-items: center; font-size: 13px; }
+.bar-track { height: 10px; background: var(--surface-2); }
+.bar { height: 10px; }
+.bar.up { background: var(--up); }
+.bar.down { background: var(--down); }
+.bar-total { display: flex; justify-content: space-between; border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; font-size: 13px; font-weight: 700; }
+
+@media (max-width: 720px) {
+	.bar-row { grid-template-columns: 110px 1fr 84px; }
+	.ring-block { flex-direction: column; align-items: flex-start; }
+}
+
+/* ---------- 手機（≤ 720px）：選單改底部 5 格（總覽／總資產／股票／資金／更多） ---------- */
+@media (max-width: 720px) {
+	.topbar { padding: 12px 16px; }
+	.sidebar-footer { display: none; }
+	.main-nav {
+		position: fixed;
+		left: 0;
+		right: 0;
+		bottom: 0;
+		z-index: 10;
+		display: grid;
+		grid-template-columns: repeat(5, minmax(0, 1fr));
+		gap: 0;
+		background: var(--bg);
+		border-top: 1px solid var(--line);
+	}
+	.main-nav .nav-item { padding: 14px 0; text-align: center; font-size: 12px; }
+	.main-nav .nav-item.active { background: none; color: var(--accent); }
+	.nav-desktop { display: none; }
+	.nav-more { display: block; }
+	.content { padding: 16px 16px 80px; }
+	.stat-value { font-size: 26px; }
+	/* 標題旁的按鈕換到標題下方，不要擠成一直排 */
+	.page-header { flex-wrap: wrap; align-items: flex-start; }
+	.header-actions { justify-content: flex-start; }
+	.action-menu-list { right: auto; left: 0; }
+	.two-column { grid-template-columns: 1fr; }
+	.two { grid-template-columns: 1fr; }
+	.summary { grid-template-columns: 1fr; }
+}

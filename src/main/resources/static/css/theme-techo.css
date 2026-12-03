@@ -1,0 +1,144 @@
+/* 主題「手帳・薄荷」（DR-076，設計畫布 T2，2026-12-03）：疊在 app.css（介面 A）上面，只改外觀，class 名稱不變。
+   拿掉 app.css 最上面那行 @import 就回到介面 A。
+   因為 @import 進來的規則排在 app.css 前面，這裡的選擇器都多加一層（:root:root、html …）才蓋得過去。
+   圓餅配色：青、芥黃、薰衣草、玉綠、霧藍、玫瑰，亮度與彩度一致，相鄰兩色在紅綠色盲模擬下也分得開；現金與「自己的錢」用淡灰。 */
+@import url("https://fonts.googleapis.com/css2?family=LXGW+WenKai+TC:wght@400;700&display=swap");
+
+:root:root {
+	--bg: #F2F6F4;
+	--surface: #FFFFFF;
+	--surface-2: #EEF3F1;
+	--line: #D5E0DD;
+	--line-strong: #B9C9C5;
+	--text: #1F3A44;
+	--muted: #5E7680;
+	--accent: #1E7F96;
+	--accent-hover: #155E70;
+	--up: #C0392B;
+	--down: #2B7A57;
+	--warn: #A86F00;
+	--warn-bg: #FDF3DC;
+	--call: #C2410C;
+	--call-bg: #FDECE3;
+	--asset: #2A93B5;
+	--asset-2: #C3CDCB;
+	--debt-1: #C98E1E;
+	--debt-2: #8A6FD6;
+	--debt-3: #3AA57C;
+	--debt-4: #5A78D6;
+	--rose: #D0628A;
+	--tape-1: rgba(126, 200, 190, 0.55);
+	--tape-2: rgba(243, 213, 138, 0.7);
+	--tape-3: rgba(170, 150, 230, 0.45);
+	--mark: rgba(126, 200, 190, 0.45);
+	--sans: "LXGW WenKai TC", "Kaiti TC", "DFKai-SB", "標楷體", "Microsoft JhengHei", serif;
+	--mono: "LXGW WenKai TC", "Cascadia Mono", Consolas, monospace;
+	color-scheme: light;
+}
+
+html body {
+	background-color: var(--bg);
+	background-image: radial-gradient(var(--line) 1.2px, transparent 1.3px);
+	background-size: 20px 20px;
+	font-size: 15px;
+}
+html h1 { font-size: 30px; }
+
+/* 上方選單：虛線分隔、目前頁用螢光筆畫底 */
+html .topbar { background: transparent; border-bottom: 2px dashed var(--line); padding: 16px 32px; }
+html .brand { font-family: var(--sans); color: var(--accent); font-size: 20px; letter-spacing: 0.04em; }
+html .nav-item.active, html a.nav-item.active:hover { background: linear-gradient(transparent 55%, var(--mark) 55%); color: var(--text); }
+html a.nav-item:hover { background: none; color: var(--accent); }
+html .brand-cursor { display: none; }
+html .nav-more-menu { background: var(--surface); border-radius: 8px; box-shadow: 0 6px 18px rgba(31, 58, 68, 0.12); }
+
+/* 卡片：白紙、淡陰影；數字卡貼一段紙膠帶、微微歪一點 */
+html .panel, html .account-card, html .form-card, html .confirm-box, html .login-card, html .added, html .edit-note {
+	background: var(--surface);
+	border: 0;
+	border-radius: 4px;
+	box-shadow: 0 2px 0 rgba(31, 58, 68, 0.06), 0 1px 3px rgba(31, 58, 68, 0.06);
+}
+html .confirm-box, html .login-card { border-top: 3px solid var(--accent); }
+html .added, html .edit-note { border-left: 3px solid var(--accent); }
+html .stat-grid { gap: 22px; background: transparent; border: 0; grid-template-columns: repeat(auto-fit, minmax(max(220px, calc((100% - 44px) / 3)), 1fr)); }
+/* 剛好 4 張卡（總資產頁）就一排 4 張，不要排成 3＋1 */
+html .stat-grid:has(> .stat-card:nth-child(4):last-child) { grid-template-columns: repeat(auto-fit, minmax(max(200px, calc((100% - 66px) / 4)), 1fr)); }
+html .stat-card { position: relative; border-radius: 4px; box-shadow: 0 2px 0 rgba(31, 58, 68, 0.06), 0 1px 3px rgba(31, 58, 68, 0.06); }
+html .stat-card:nth-child(odd) { transform: rotate(-0.5deg); }
+html .stat-card:nth-child(even) { transform: rotate(0.5deg); }
+html .stat-card::before { content: ""; position: absolute; top: -9px; left: 40%; width: 64px; height: 18px; background: var(--tape-1); transform: rotate(-3deg); }
+html .stat-card:nth-child(3n+2)::before { background: var(--tape-2); }
+html .stat-card:nth-child(3n)::before { background: var(--tape-3); }
+html .stat-label { font-size: 14px; }
+html .stat-value { align-self: flex-start; font-weight: 700; background: linear-gradient(transparent 62%, var(--mark) 62%); }
+html .content .panel-head h2, html .content .panel > h2:first-child { display: inline-block; border-bottom: 2px solid var(--asset); padding-bottom: 2px; }
+
+/* 按鈕、輸入框：圓角 */
+html .btn { border-radius: 6px; }
+html .btn-primary, html a.btn-primary, html a.btn-primary:hover { background: var(--accent); color: #FFFFFF; }
+html .btn-primary:hover { background: var(--accent-hover); color: #FFFFFF; }
+html input[type="text"], html input[type="password"], html input[type="date"], html input[type="number"], html input[type="month"], html select, html textarea {
+	border-radius: 6px;
+	background: #FFFFFF;
+}
+
+/* 借款小卡片：點開後用虛線分開摘要和內容，金額畫螢光筆 */
+html .loan-fold[open] > summary { border-bottom: 2px dashed var(--line); }
+html .loan-sum-amt .mono { background: linear-gradient(transparent 62%, var(--mark) 62%); }
+
+/* 「記一筆 ▼」選單：圓角浮卡、項目用螢光筆標示 */
+html .action-menu-list { border: 0; border-radius: 8px; box-shadow: 0 8px 24px rgba(31, 58, 68, 0.16); }
+html .action-menu-list a:hover { background: linear-gradient(transparent 55%, var(--mark) 55%); color: var(--text); }
+html .action-menu-list hr { border-top: 2px dashed var(--line); }
+
+/* 提醒：像貼在手帳上的便條 */
+html .alert { border: 1px solid var(--line); border-left-width: 4px; border-radius: 4px; background: var(--surface); padding-left: 56px; }
+html .alert::before { font-family: var(--sans); }
+html .alert-info::before { content: "說明"; }
+html .alert-warning { background: var(--warn-bg); border-color: #EBD39A; border-left-color: var(--warn); }
+html .alert-warning::before { content: "注意"; }
+html .alert-error { background: var(--call-bg); border-color: #F2C4AE; border-left-color: var(--call); }
+html .alert-error::before { content: "錯誤"; }
+
+/* 表格 */
+html .table { border-radius: 4px; overflow: hidden; }
+html .table tbody tr:hover td { background: #F4F8F7; }
+html .settings-list { border-radius: 4px; overflow: hidden; }
+
+/* 圖表：持股第 6 色用玫瑰（介面 A 用的是現金那個淡色） */
+html .tone-h-6 { --tone: var(--rose); }
+html .ring .seg { stroke-width: 7; }
+html .track { border-radius: 8px; overflow: hidden; }
+html .call-zone { background: #F6D5CF; }
+html .warn-zone { background: #FBE8C2; }
+html .gauge .arc-call { stroke: #F1C3B8; }
+html .gauge .arc-warn { stroke: #F6DFA9; }
+html .bar-track, html .bar { border-radius: 6px; }
+html .cell-pair, html .method-group, html .choice { border-radius: 4px; overflow: hidden; }
+html .call-details > div { border-color: #F2C4AE; }
+html .worth, html .collateral-box, html .src-box { background: var(--surface-2); border-radius: 4px; }
+
+/* 總覽「淨資產變動拆解」：手帳式清單（項目……金額）＋右邊小豬插圖，不畫長條 */
+html .change-layout { display: grid; grid-template-columns: 1fr 220px; gap: 28px; align-items: center; }
+html .ledger-list { list-style: none; margin: 0; padding: 0; }
+html .ledger-list li { display: flex; align-items: baseline; gap: 8px; padding: 7px 0; font-size: 14px; }
+html .ledger-list .dots { flex: 1; border-bottom: 2px dotted var(--line-strong); transform: translateY(-4px); }
+html .ledger-list li.zero, html .ledger-list li.zero .num { color: var(--muted); }
+html .ledger-total { display: flex; justify-content: space-between; align-items: baseline; margin-top: 8px; padding-top: 10px; border-top: 2px dashed var(--line); font-weight: 700; }
+html .ledger-total .num { font-size: 22px; background: linear-gradient(transparent 62%, var(--mark) 62%); }
+html .change-doodle { text-align: center; }
+html .change-doodle .doodle { width: 200px; height: auto; }
+html .change-doodle .caption { margin: 6px 0 0; font-size: 14px; color: var(--muted); }
+
+/* 引導的步驟列：目前這步用螢光筆 */
+html .stepper { font-family: var(--sans); }
+html .stepper li.now { color: var(--text); border-color: var(--accent); background: linear-gradient(transparent 60%, var(--mark) 60%); }
+
+@media (max-width: 720px) {
+	html .stat-card:nth-child(n) { transform: none; }
+	html .change-layout { grid-template-columns: 1fr; }
+	html .change-doodle .doodle { width: 150px; }
+	html .main-nav { background: var(--surface); }
+	html .main-nav .nav-item.active { background: linear-gradient(transparent 60%, var(--mark) 60%); color: var(--text); }
+}

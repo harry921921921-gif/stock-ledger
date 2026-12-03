@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" xmlns:th="http://www.thymeleaf.org" xmlns:sec="http://www.thymeleaf.org/extras/spring-security">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>設定 · 台股資產帳本</title>
+	<link rel="stylesheet" th:href="@{/css/app.css}">
+	<script th:src="@{/js/app.js}" defer></script>
+</head>
+<body>
+<div class="app">
+	<aside th:replace="~{fragments/layout :: sidebar('settings')}"></aside>
+	<main class="content">
+		<h1>設定</h1>
+		<ul class="settings-list">
+			<li><a th:href="@{/settings/accounts}"><strong>現金帳戶</strong><br><span class="muted">證券交割戶、銀行活存</span></a></li>
+			<li><a th:href="@{/settings/rates}"><strong>費率</strong><br><span class="muted">法定費率、手續費折扣、最低手續費</span></a></li>
+			<li><a th:href="@{/settings/data}"><strong>資料與備份</strong><br><span class="muted">匯出我的資料（CSV）；管理者另外看備份與還原演練</span></a></li>
+			<li sec:authorize="hasRole('ADMIN')"><a th:href="@{/settings/users}"><strong>使用者管理</strong><br><span class="muted">新增使用者、重設密碼（僅管理者）</span></a></li>
+		</ul>
+	</main>
+</div>
+</body>
+</html>

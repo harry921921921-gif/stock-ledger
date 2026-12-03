@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" xmlns:th="http://www.thymeleaf.org" xmlns:sec="http://www.thymeleaf.org/extras/spring-security">
+<body>
+<!--
+	上方選單（spec 第 3 節的六頁順序；DR-073 A 終端機風格，取代 DR-012 的左側選單）。
+	用法不變：<aside th:replace="~{fragments/layout :: sidebar('settings')}"></aside>
+	手機（≤ 720px）：選單移到畫面底部，前四頁各一格，固定收支、設定、登出收進「更多」。
+-->
+<header class="topbar" th:fragment="sidebar(active)">
+	<div class="brand">STOCK<span class="brand-cursor">▍</span>LEDGER</div>
+	<nav class="main-nav" aria-label="主選單">
+		<a class="nav-item" th:classappend="${active == 'overview'} ? 'active'" th:href="@{/}">總覽</a>
+		<a class="nav-item" th:classappend="${active == 'assets'} ? 'active'" th:href="@{/assets}">總資產</a>
+		<a class="nav-item" th:classappend="${active == 'stocks'} ? 'active'" th:href="@{/stocks}">股票</a>
+		<a class="nav-item" th:classappend="${active == 'funding'} ? 'active'" th:href="@{/funding}">資金來源</a>
+		<a class="nav-item nav-desktop" th:classappend="${active == 'recurring'} ? 'active'" th:href="@{/recurring}">固定收支</a>
+		<a class="nav-item nav-desktop" th:classappend="${active == 'settings'} ? 'active'" th:href="@{/settings}">設定</a>
+		<details class="nav-more" th:classappend="${active == 'recurring' or active == 'settings'} ? 'active'">
+			<summary class="nav-item">更多</summary>
+			<div class="nav-more-menu">
+				<a th:href="@{/recurring}">固定收支</a>
+				<a th:href="@{/settings}">設定</a>
+				<form th:action="@{/logout}" method="post">
+					<button type="submit" class="btn btn-link">登出</button>
+				</form>
+			</div>
+		</details>
+	</nav>
+	<div class="sidebar-footer">
+		<div class="user">
+			<span sec:authentication="principal.displayName">使用者</span>
+			<small class="muted" sec:authentication="name">帳號</small>
+		</div>
+		<form th:action="@{/logout}" method="post">
+			<button type="submit" class="btn btn-link">登出</button>
+		</form>
+	</div>
+</header>
+</body>
+</html>
