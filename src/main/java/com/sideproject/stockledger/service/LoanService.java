@@ -23,6 +23,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.interceptor.TransactionAspectSupport;
 
+import com.sideproject.stockledger.calculator.AccountMaintenanceCalculator;
+import com.sideproject.stockledger.calculator.ChartScaleCalculator;
 import com.sideproject.stockledger.calculator.DailyInterestCalculator;
 import com.sideproject.stockledger.calculator.Installment;
 import com.sideproject.stockledger.calculator.InstallmentCalculator;
@@ -34,6 +36,7 @@ import com.sideproject.stockledger.calculator.Portfolio;
 import com.sideproject.stockledger.calculator.Position;
 import com.sideproject.stockledger.calculator.StockMetricsCalculator;
 import com.sideproject.stockledger.calculator.RateChange;
+import com.sideproject.stockledger.dto.AccountMaintenance;
 import com.sideproject.stockledger.dto.AllocationCut;
 import com.sideproject.stockledger.dto.CollateralLine;
 import com.sideproject.stockledger.dto.CollateralPick;
@@ -1363,7 +1366,48 @@ public class LoanService {
 		}
 		BigDecimal weighted = LoanRateCalculator.weightedAverage(weights).map(LoanService::percent).orElse(null);
 		return new FundingView(debt, weighted, interest.setScale(0, RoundingMode.HALF_UP), cards,
-				noticeService.stockAndFundingNotices());
+				noticeService.stockAndFundingNotices(), accountMaintenance(cards));
+	}
+
+	/**
+	 * 券商整戶維持率（DR-074）：還沒還清、算得出維持率的質押合計。門檻取各筆中最高的（往保守方向）。
+	 * 假設所有質押在同一個券商帳戶（使用者 2026-11-26 確認前的預設）。
+	 */
+	static AccountMaintenance accountMaintenance(List<LoanCard> cards) {
+		List<LoanCard> pledges = cards.stream()
+			.filter(c -> c.pledge() && c.maintenancePercent() != null)
+			.toList();
+		if (pledges.isEmpty()) {
+			return null;
+		}
+		BigDecimal value = BigDecimal.ZERO;
+		BigDecimal principal = BigDecimal.ZERO;
+		BigDecimal warn = BigDecimal.ZERO;
+		BigDecimal call = BigDecimal.ZERO;
+		for (LoanCard c : pledges) {
+			for (CollateralLine line : c.collateral()) {
+				if (line.marketValue() != null) {
+					value = value.add(line.marketValue());
+				}
+			}
+			principal = principal.add(c.remaining());
+			warn = warn.max(c.warnPercent());
+			call = call.max(c.callPercent());
+		}
+		BigDecimal percent = AccountMaintenanceCalculator.percent(value, principal).orElse(null);
+		if (percent == null) {
+			return null;
+		}
+		BigDecimal marker = ChartScaleCalculator.trackPercent(percent);
+		BigDecimal warnLine = ChartScaleCalculator.trackPercent(warn);
+		BigDecimal callLine = ChartScaleCalculator.trackPercent(call);
+		return new AccountMaintenance(pledges.size(), value, principal, percent,
+				StockMetricsCalculator.level(percent, warn, call).name(), warn, call,
+				AccountMaintenanceCalculator.uniformDropPercent(value, principal, warn).orElse(null),
+				AccountMaintenanceCalculator.uniformDropPercent(value, principal, call).orElse(null),
+				marker, warnLine, callLine, warnLine.subtract(callLine).max(BigDecimal.ZERO),
+				ChartScaleCalculator.gaugePoint(marker), ChartScaleCalculator.gaugePoint(callLine),
+				ChartScaleCalculator.gaugePoint(warnLine));
 	}
 
 	private LoanCard card(Loan loan, LoanFacts f, BigDecimal remaining, BigDecimal rate, BigDecimal monthInterest,

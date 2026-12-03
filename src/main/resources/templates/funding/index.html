@@ -14,9 +14,7 @@
 	<main class="content">
 		<div class="page-header">
 			<div>
-				<h1>資金來源</h1>
-				<p class="muted">借來的錢：剩多少本金、利率多少、這個月付多少利息。每月固定還款和每月繳息的借款會自動記帳；到期一次還本金＋利息的借款平常不扣款，到期前 30 天提醒。</p>
-			</div>
+				<h1>資金來源</h1>			</div>
 			<a class="btn btn-primary" th:href="@{/funding/new}">新增借款</a>
 		</div>
 		<th:block th:replace="~{fragments/notices :: notices(${v.notices()})}"></th:block>
@@ -48,9 +46,35 @@
 			</div>
 		</section>
 
+		<!--/* 券商整戶維持率（DR-074）：整戶低於追繳線才追繳，不是每筆各算。指針與門檻的座標由 LoanService 算好。 */-->
+		<section class="panel" aria-label="整戶維持率" th:if="${v.account() != null}" th:with="a=${v.account()}">
+			<div class="panel-head">
+				<h2>整戶維持率</h2>
+				<span class="muted small"><span class="call">▮</span> 追繳 <span th:text="|${a.callPercent()}%|">130%</span>
+					<span class="warn">▮</span> 提醒 <span th:text="|${a.warnPercent()}%|">150%</span> ・ 刻度 100%～200%</span>
+			</div>
+			<div class="gauge">
+				<svg viewBox="0 0 220 124" role="img" th:attr="aria-label=|整戶維持率 ${a.percent()}%|">
+					<path class="arc arc-call" th:attr="d=|M 20 112 A 90 90 0 0 1 ${a.callPoint().x()} ${a.callPoint().y()}|"></path>
+					<path class="arc arc-warn" th:attr="d=|M ${a.callPoint().x()} ${a.callPoint().y()} A 90 90 0 0 1 ${a.warnPoint().x()} ${a.warnPoint().y()}|"></path>
+					<path class="arc arc-ok" th:attr="d=|M ${a.warnPoint().x()} ${a.warnPoint().y()} A 90 90 0 0 1 200 112|"></path>
+					<line class="needle" x1="110" y1="112" th:attr="x2=${a.needle().x()},y2=${a.needle().y()}"></line>
+				</svg>
+				<div>
+					<div class="ratio-value mono" th:classappend="|maintenance-${#strings.toLowerCase(a.level())}|" th:text="|${a.percent()}%|">153.75%</div>
+					<p class="muted small">擔保市值 <span class="mono text" th:text="${@money.plain(a.collateralValue())}">967,090</span> ÷ 借款
+						<span class="mono text" th:text="${@money.plain(a.principal())}">629,000</span>（<span th:text="${a.loanCount()}">3</span> 筆質押合計）</p>
+					<div class="cell-pair">
+						<div><span class="muted small">一起跌到提醒線</span>
+							<span class="mono big warn" th:text="${a.dropToWarnPercent() != null} ? |−${a.dropToWarnPercent()}%| : '已低於'">−2.43%</span></div>
+						<div><span class="muted small">一起跌到追繳線</span>
+							<span class="mono big call" th:text="${a.dropToCallPercent() != null} ? |−${a.dropToCallPercent()}%| : '已低於'">−15.44%</span></div>
+					</div>
+				</div>
+			</div>		</section>
+
 		<p class="muted" th:if="${#lists.isEmpty(v.loans())}">還沒有借款。</p>
 
-		<p class="muted" th:unless="${#lists.isEmpty(v.loans())}">「尚未投入」是還沒拿去買股票的借款；買股票時在資金來源選這筆借款，就會從這裡扣掉。「投資賺到」＝這筆借款買的股票帳面損益＋已實現損益＋配息；扣掉已付利息還是正的，就是「賺贏利息」。</p>
 
 		<section class="account-grid">
 			<div class="account-card" th:each="c : ${v.loans()}" th:id="|loan-${c.id()}|">
@@ -137,8 +161,7 @@
 							<dt>維持率</dt>
 							<dd th:if="${c.maintenancePercent() == null}">—</dd>
 							<dd th:if="${c.maintenancePercent() != null}"
-									th:class="|maintenance maintenance-${#strings.toLowerCase(c.maintenanceLevel())}|"
-									th:text="|${c.maintenancePercent()}%${c.maintenanceLevel() == 'CALL' ? '（低於追繳線）' : (c.maintenanceLevel() == 'WARN' ? '（低於提醒線）' : '')}|">165.00%</dd>
+									th:text="|${c.maintenancePercent()}%（單筆參考）|">165.00%（單筆參考）</dd>
 							<dt>提醒線／追繳線</dt><dd th:text="|${c.warnPercent()}% ／ ${c.callPercent()}%|">150% ／ 130%</dd>
 						</th:block>
 					</dl>

@@ -8,15 +8,15 @@
 	<script th:src="@{/js/app.js}" defer></script>
 </head>
 <body>
-<!-- 總覽（spec 第 3 節第 1 頁）。所有數字都由 OverviewService 算好，這裡只負責顯示。 -->
-<div class="app" th:with="v=${view}">
+<!-- 總覽（spec 第 3 節第 1 頁；DR-073 A 終端機版面）。數字、圖表的比例與位置都由 OverviewService 算好，這裡只負責顯示。 -->
+<div class="app" th:with="v=${view}, a=${view.account()}">
 	<aside th:replace="~{fragments/layout :: sidebar('overview')}"></aside>
 	<main class="content">
 		<div class="page-header">
 			<div>
 				<h1>總覽</h1>
-				<p class="muted">
-					<span th:if="${v.priceDate() != null}" th:text="|股價更新至 ${v.priceDate()}|">股價更新至 2026-10-21</span>
+				<p class="muted mono">
+					<span th:if="${v.priceDate() != null}" th:text="|收盤 ${v.priceDate()}|">收盤 2026-11-25</span>
 					<span th:if="${v.priceDate() == null}">還沒有股價</span>
 				</p>
 			</div>
@@ -34,108 +34,220 @@
 			<span th:if="${d.amountAtDue() != null}" th:text="|，要還約 ${@money.plain(d.amountAtDue())} 元|">，要還約 104,000 元</span> ·
 			<a th:href="@{/funding}">看資金來源</a>
 		</p>
-		<p class="alert" th:each="m : ${v.maintenance()}" th:if="${m.level() != 'OK'}"
-				th:classappend="${m.level() == 'CALL'} ? 'alert-error' : 'alert-warning'">
-			<span th:text="|${m.loanName()} 維持率 ${m.percent()}%，${m.level() == 'CALL' ? '低於追繳線 ' + m.callPercent() + '%' : '低於提醒線 ' + m.warnPercent() + '%'}|">玉山質押 維持率 146.88%，低於提醒線 150%</span> ·
+		<p class="alert" th:if="${a != null}"
+				th:classappend="${a.level() == 'CALL'} ? 'alert-error' : (${a.level() == 'WARN'} ? 'alert-warning' : 'alert-info')">
+			<span th:if="${a.level() == 'OK'}">整戶維持率 <strong class="mono" th:text="|${a.percent()}%|">153.75%</strong>，再一起跌
+				<strong class="mono" th:text="|${a.dropToWarnPercent()}%|">2.43%</strong> 會到提醒線 <span th:text="|${a.warnPercent()}%|">150%</span></span>
+			<span th:if="${a.level() == 'WARN'}">整戶維持率 <strong class="mono" th:text="|${a.percent()}%|">146.88%</strong>，低於提醒線
+				<span th:text="|${a.warnPercent()}%|">150%</span>；再一起跌 <strong class="mono" th:text="|${a.dropToCallPercent()}%|">11.49%</strong> 會被追繳</span>
+			<span th:if="${a.level() == 'CALL'}">整戶維持率 <strong class="mono" th:text="|${a.percent()}%|">125.00%</strong>，低於追繳線
+				<span th:text="|${a.callPercent()}%|">130%</span>，券商會通知補繳</span> ·
 			<a th:href="@{/funding}">看資金來源</a>
 		</p>
 
 		<section class="stat-grid" aria-label="關鍵數字">
 			<div class="stat-card">
-				<span class="stat-label">淨資產</span>
+				<span class="stat-label">淨資產 ・ 總資產 − 總負債</span>
 				<span class="stat-value" th:classappend="${v.netWorth().signum() < 0} ? 'negative' : ''"
-						th:text="${@money.plain(v.netWorth())}">1,885,000</span>
-				<span class="stat-note">總資產 − 總負債</span>
+						th:text="${@money.plain(v.netWorth())}">840,184</span>
+				<span class="stat-note" th:if="${v.leveragePercent() != null}" th:text="|槓桿 ${v.leveragePercent()}%|">槓桿 54.29%</span>
 			</div>
 			<div class="stat-card">
-				<span class="stat-label" th:text="|${v.month()} 淨資產變動|">2026-10 淨資產變動</span>
+				<span class="stat-label" th:text="|${v.month()} 淨資產變動|">2026-11 淨資產變動</span>
 				<span class="stat-value" th:classappend="${v.monthChange().total().signum() < 0} ? 'negative' : 'positive'"
-						th:text="${@money.signed(v.monthChange().total())}">+12,345</span>
-				<span class="stat-note">
+						th:text="${@money.signed(v.monthChange().total())}">−183,773</span>
+				<span class="stat-note month-links">
 					<a th:if="${v.previousMonth() != null}" th:href="@{/(month=${v.previousMonth()})}">← 上個月</a>
 					<a th:if="${v.nextMonth() != null}" th:href="@{/(month=${v.nextMonth()})}">下個月 →</a>
 				</span>
 			</div>
 			<div class="stat-card">
 				<span class="stat-label">股票報酬率</span>
-				<span class="stat-value" th:text="${v.stockReturnPercent() != null} ? |${v.stockReturnPercent()}%| : '—'">42.79%</span>
-				<span class="stat-note">沒有融資，自備款報酬率相同</span>
+				<span class="stat-value" th:if="${v.stockReturnPercent() != null}"
+						th:classappend="${v.stockReturnPercent().signum() < 0} ? 'negative' : 'positive'"
+						th:text="|${v.stockReturnPercent()}%|">−8.86%</span>
+				<span class="stat-value" th:if="${v.stockReturnPercent() == null}">—</span>
 			</div>
 			<div class="stat-card">
 				<span class="stat-label">借款投資淨賺</span>
 				<span class="stat-value" th:if="${v.loanNetGain() != null}"
 						th:classappend="${v.loanNetGain().signum() < 0} ? 'negative' : 'positive'"
-						th:text="${@money.signed(v.loanNetGain())}">+3,332</span>
+						th:text="${@money.signed(v.loanNetGain())}">−8,966</span>
 				<span class="stat-value" th:if="${v.loanNetGain() == null}">—</span>
 				<span class="stat-note">借款買的股票賺的 − 已付利息</span>
 			</div>
+			<div class="stat-card">
+				<span class="stat-label">下一筆還款</span>
+				<th:block th:if="${v.nextPayment() != null}">
+					<span class="stat-value" th:text="${@money.plain(v.nextPayment().amount())}">5,133</span>
+					<span class="stat-note" th:text="|${v.nextPayment().date()} ${v.nextPayment().loanName()}|">2026-11-26 土銀信貸</span>
+				</th:block>
+				<span class="stat-value" th:if="${v.nextPayment() == null}">—</span>
+			</div>
+			<div class="stat-card">
+				<span class="stat-label">現金</span>
+				<span class="stat-value" th:classappend="${v.cash().signum() < 0} ? 'negative' : ''"
+						th:text="${@money.plain(v.cash())}">80,000</span>
+				<span class="stat-note"><a th:href="@{/assets}">看各帳戶</a></span>
+			</div>
 		</section>
 
-		<div class="two-column">
-			<section class="panel" aria-label="淨資產變動拆解">
-				<h2 th:text="|${v.month()} 淨資產變動拆解|">2026-10 淨資產變動拆解</h2>
-				<table class="table">
-					<tbody>
-					<tr><td>股價漲跌（帳面）</td><td class="num" th:text="${@money.signed(v.monthChange().priceChange())}">+3,750</td></tr>
-					<tr><td>賣出損益</td><td class="num" th:text="${@money.signed(v.monthChange().realized())}">0</td></tr>
-					<tr><td>配息（已扣二代健保）</td><td class="num" th:text="${@money.plain(v.monthChange().dividends())}">0</td></tr>
-					<tr><td>利息</td><td class="num" th:text="${v.monthChange().interest().signum() == 0} ? 0 : |−${@money.plain(v.monthChange().interest())}|">−655</td></tr>
-					<tr><td>存入</td><td class="num" th:text="${@money.plain(v.monthChange().deposits())}">0</td></tr>
-					<tr><td>支出</td><td class="num" th:text="${v.monthChange().withdrawals().signum() == 0} ? 0 : |−${@money.plain(v.monthChange().withdrawals())}|">−0</td></tr>
-					<tr><td>餘額調整</td><td class="num" th:text="${@money.signed(v.monthChange().adjustments())}">0</td></tr>
-					<tr class="total-row"><td>合計</td><td class="num" th:text="${@money.signed(v.monthChange().total())}">+3,095</td></tr>
-					</tbody>
-				</table>
-				<p class="muted">借款撥款、還本金、買賣股票、帳戶互轉只改變資產形式，不算變動。系統開始抓股價以前的漲跌不算在任何月份。</p>
+		<div class="flex-row">
+			<section class="panel grow" aria-label="資產與負債">
+				<div class="panel-head">
+					<h2>資產與負債</h2>
+					<span class="muted mono small" th:if="${v.weightedRatePercent() != null}" th:text="|加權平均利率 ${v.weightedRatePercent()}%|">加權平均利率 3.47%</span>
+				</div>
+				<div class="ring-pair">
+					<div class="ring-block">
+						<div class="ring">
+							<svg viewBox="0 0 42 42" role="img" aria-label="資產組成">
+								<g transform="rotate(-90 21 21)">
+									<circle th:each="s : ${v.assetRing()}" th:class="|seg tone-${s.tone()}|" cx="21" cy="21" r="15.915"
+										th:attr="stroke-dasharray=|${s.percent()} ${s.rest()}|,stroke-dashoffset=|-${s.offset()}|"></circle>
+								</g>
+							</svg>
+							<div class="ring-center"><span class="muted">總資產</span><span class="mono" th:text="${@money.plain(v.totalAssets())}">1,838,090</span></div>
+						</div>
+						<ul class="legend">
+							<li th:each="s : ${v.assetRing()}" th:class="|tone-${s.tone()}|">
+								<span class="swatch">■</span> <span class="muted" th:text="|${s.label()} ${s.percent()}%|">股票 95.65%</span>
+								<div class="mono" th:text="${@money.plain(s.amount())}">1,758,090</div>
+							</li>
+						</ul>
+					</div>
+					<div class="ring-block">
+						<div class="ring">
+							<svg viewBox="0 0 42 42" role="img" aria-label="總資產由誰出錢">
+								<g transform="rotate(-90 21 21)">
+									<circle th:each="s : ${v.fundingRing()}" th:class="|seg tone-${s.tone()}|" cx="21" cy="21" r="15.915"
+										th:attr="stroke-dasharray=|${s.percent()} ${s.rest()}|,stroke-dashoffset=|-${s.offset()}|"></circle>
+								</g>
+							</svg>
+							<div class="ring-center"><span class="muted">總負債</span><span class="mono" th:text="${@money.plain(v.totalDebt())}">997,906</span></div>
+						</div>
+						<ul class="legend">
+							<li th:each="s : ${v.fundingRing()}" th:class="|tone-${s.tone()}|">
+								<span class="swatch">■</span>
+								<span class="muted" th:text="${s.loan() != null} ? |${s.label()} ${s.loan().ratePercent()}%| : |${s.label()} ${s.percent()}%|">土銀信貸 2.145%</span>
+								<span class="mono" th:text="${@money.plain(s.amount())}">368,906</span>
+								<div class="legend-note muted" th:if="${s.loan() != null and s.loan().monthlyPayment() != null and s.loan().nextDue() != null}">
+									每月 <span class="mono" th:text="${s.loan().nextDue().dayOfMonth}">26</span> 日扣
+									<span class="mono text" th:text="${@money.plain(s.loan().monthlyPayment())}">5,133</span></div>
+								<div class="legend-note muted" th:if="${s.loan() != null and s.loan().dueDate() != null}">
+									到期 <span class="mono text" th:text="${s.loan().dueDate()}">2027-01-28</span> <span th:text="${s.loan().repaymentLabel()}">到期一次還本金＋利息</span></div>
+							</li>
+						</ul>
+					</div>
+				</div>
 			</section>
 
-			<section class="panel" aria-label="資產與負債">
-				<h2>資產與負債</h2>
-				<table class="table">
-					<tbody>
-					<tr><td>總資產</td><td class="num" th:text="${@money.plain(v.totalAssets())}">2,285,000</td></tr>
-					<tr><td>　股票</td><td class="num" th:text="${@money.plain(v.stockValue())}">1,175,000</td></tr>
-					<tr><td>　現金</td><td class="num" th:text="${@money.plain(v.cash())}">1,110,000</td></tr>
-					<tr><td>總負債</td><td class="num" th:text="${@money.plain(v.totalDebt())}">400,000</td></tr>
-					<tr><td>加權平均利率</td><td class="num" th:text="${v.weightedRatePercent() != null} ? |${v.weightedRatePercent()}%| : '—'">2.60%</td></tr>
-					<tr><td>槓桿比例（負債 ÷ 資產）</td><td class="num" th:text="${v.leveragePercent() != null} ? |${v.leveragePercent()}%| : '—'">17.51%</td></tr>
-					<tr th:each="m : ${v.maintenance()}">
-						<td th:text="|${m.loanName()} 維持率|">玉山質押 維持率</td>
-						<td class="num" th:class="|num maintenance-${#strings.toLowerCase(m.level())}|" th:text="|${m.percent()}%|">146.88%</td>
-					</tr>
-					</tbody>
-				</table>
-				<h2 th:text="|${v.month()} 資金移動|">2026-10 資金移動</h2>
-				<p class="muted" th:if="${#lists.isEmpty(v.flows())}">這個月沒有資金移動。</p>
-				<table class="table" th:unless="${#lists.isEmpty(v.flows())}">
-					<tbody>
-					<tr th:each="f : ${v.flows()}"><td th:text="${f.label()}">買進股票</td><td class="num" th:text="${@money.plain(f.amount())}">290,413</td></tr>
-					</tbody>
-				</table>
+			<section class="panel side" aria-label="質押維持率" th:if="${a != null}">
+				<div class="panel-head">
+					<h2>質押維持率</h2>
+					<span class="muted small"><span class="call">▮</span> 追繳 <span th:text="|${a.callPercent()}%|">130%</span>
+						<span class="warn">▮</span> 提醒 <span th:text="|${a.warnPercent()}%|">150%</span></span>
+				</div>
+				<div class="ratio-head">
+					<span>整戶維持率</span>
+					<span class="ratio-value mono" th:class="|ratio-value mono maintenance-${#strings.toLowerCase(a.level())}|" th:text="|${a.percent()}%|">153.75%</span>
+				</div>
+				<div class="track" role="img" th:attr="aria-label=|整戶維持率 ${a.percent()}%，刻度 100% 到 200%|">
+					<div class="track-zone call-zone" th:style="|width: ${a.callLinePercent()}%|"></div>
+					<div class="track-zone warn-zone" th:style="|left: ${a.callLinePercent()}%; width: ${a.warnZonePercent()}%|"></div>
+					<div class="track-line call-line" th:style="|left: ${a.callLinePercent()}%|"></div>
+					<div class="track-line warn-line" th:style="|left: ${a.warnLinePercent()}%|"></div>
+					<div class="track-marker" th:style="|left: ${a.markerPercent()}%|"></div>
+				</div>
+				<div class="track-scale mono"><span>100%</span><span>150%</span><span>200%</span></div>
+				<div class="cell-pair">
+					<div><span class="muted small">一起跌到提醒線</span>
+						<span class="mono big warn" th:text="${a.dropToWarnPercent() != null} ? |−${a.dropToWarnPercent()}%| : '已低於'">−2.43%</span></div>
+					<div><span class="muted small">一起跌到追繳線</span>
+						<span class="mono big call" th:text="${a.dropToCallPercent() != null} ? |−${a.dropToCallPercent()}%| : '已低於'">−15.44%</span></div>
+				</div>
+				<p class="muted small">擔保市值 <span class="mono text" th:text="${@money.plain(a.collateralValue())}">967,090</span> ÷ 借款
+					<span class="mono text" th:text="${@money.plain(a.principal())}">629,000</span>（<span th:text="${a.loanCount()}">3</span> 筆質押合計）</p>
+				<details class="call-details">
+					<summary>追繳</summary>
+					<div>
+						<p>整戶低於 <span th:text="|${a.callPercent()}%|">130%</span> 時券商會通知補繳，可以：</p>
+						<p><strong>① 補錢</strong>：還一部分借款</p>
+						<p><strong>② 補股票</strong>：多押還沒質押的股票</p>
+						<p class="muted">要補多少、期限幾天以券商追繳通知為準。各檔跌多少會追繳見資金來源頁。</p>
+					</div>
+				</details>
 			</section>
 		</div>
 
-		<section class="panel" aria-label="持股報酬">
-			<h2>持股報酬</h2>
+		<div class="flex-row">
+			<section class="panel grow" aria-label="淨資產變動拆解">
+				<h2 th:text="|${v.month()} 淨資產變動拆解|">2026-11 淨資產變動拆解</h2>
+				<div class="bars">
+					<div class="bar-row" th:each="b : ${v.changeBars()}">
+						<span class="muted" th:text="${b.label()}">股價漲跌（帳面）</span>
+						<div class="bar-track"><div class="bar" th:classappend="${b.amount().signum() < 0} ? 'down' : 'up'" th:style="|width: ${b.barPercent()}%|"></div></div>
+						<span class="num" th:classappend="${b.amount().signum() < 0} ? 'negative' : (${b.amount().signum() > 0} ? 'positive' : '')"
+								th:text="${@money.signed(b.amount())}">−181,420</span>
+					</div>
+				</div>
+				<div class="bar-total"><span>合計</span>
+					<span class="num" th:classappend="${v.monthChange().total().signum() < 0} ? 'negative' : 'positive'"
+							th:text="${@money.signed(v.monthChange().total())}">−183,773</span></div>
+				<p class="muted small">借款撥款、還本金、買賣股票、帳戶互轉只改變資產形式，不算變動。系統開始抓股價以前的漲跌不算在任何月份。</p>
+				<details class="card-details">
+					<summary th:text="|${v.month()} 資金移動|">2026-11 資金移動</summary>
+					<p class="muted" th:if="${#lists.isEmpty(v.flows())}">這個月沒有資金移動。</p>
+					<table class="table" th:unless="${#lists.isEmpty(v.flows())}">
+						<tbody>
+						<tr th:each="f : ${v.flows()}"><td th:text="${f.label()}">買進股票</td><td class="num" th:text="${@money.plain(f.amount())}">290,413</td></tr>
+						</tbody>
+					</table>
+				</details>
+			</section>
+		</div>
+
+		<section class="panel" aria-label="持股">
+			<h2>持股</h2>
 			<p class="muted" th:if="${#lists.isEmpty(v.holdings())}">還沒有持股。<a th:href="@{/stocks}">去股票頁</a></p>
-			<div class="table-scroll" th:unless="${#lists.isEmpty(v.holdings())}">
-				<table class="table">
-					<thead><tr><th>股票</th><th class="num">市值</th><th class="num">帳面損益</th><th class="num">報酬率</th><th class="num">含息報酬率</th><th class="num">累計配息</th><th>資金來源</th></tr></thead>
-					<tbody>
-					<tr th:each="h : ${v.holdings()}">
-						<td><a th:href="@{/stocks}" th:text="|${h.code()} ${h.name()}|">0056 元大高股息</a></td>
-						<td class="num" th:text="${h.marketValue() != null} ? ${@money.plain(h.marketValue())} : '—'">1,175,000</td>
-						<td class="num" th:classappend="${h.unrealized() != null and h.unrealized().signum() < 0} ? 'negative' : ''"
-								th:text="${h.unrealized() != null} ? ${@money.signed(h.unrealized())} : '—'">+352,087</td>
-						<td class="num" th:text="${h.returnPercent() != null} ? |${h.returnPercent()}%| : '—'">42.79%</td>
-						<td class="num" th:text="${h.totalReturnPercent() != null} ? |${h.totalReturnPercent()}%| : '—'">42.79%</td>
-						<td class="num" th:text="${@money.plain(h.dividends())}">0</td>
-						<td th:text="${h.sources()}">自有 65%、玉山質押 35%</td>
-					</tr>
-					</tbody>
-				</table>
+			<div class="ring-pair" th:unless="${#lists.isEmpty(v.holdings())}">
+				<div>
+					<h3 class="muted sub">持股比例（市值）</h3>
+					<div class="ring-block">
+						<div class="ring big-ring">
+							<svg viewBox="0 0 42 42" role="img" aria-label="持股比例">
+								<g transform="rotate(-90 21 21)">
+									<circle th:each="s : ${v.holdingRing()}" th:class="|seg tone-${s.tone()}|" cx="21" cy="21" r="15.915"
+										th:attr="stroke-dasharray=|${s.percent()} ${s.rest()}|,stroke-dashoffset=|-${s.offset()}|"></circle>
+								</g>
+							</svg>
+							<div class="ring-center"><span class="muted">股票市值</span><span class="mono" th:text="${@money.plain(v.stockValue())}">1,758,090</span></div>
+						</div>
+						<ul class="legend weight-list">
+							<li th:each="s : ${v.holdingRing()}" th:class="|tone-${s.tone()}|">
+								<span class="swatch">■</span> <span class="mono" th:text="${s.label()}">0050</span>
+								<span class="muted small" th:text="${s.holding().name()}">元大台灣50</span>
+								<span class="num" th:text="|${s.percent()}%|">41.09%</span>
+							</li>
+						</ul>
+					</div>
+				</div>
+				<div>
+					<h3 class="muted sub">帳面損益</h3>
+					<div class="pl-row" th:each="s : ${v.holdingRing()}" th:with="h=${s.holding()}">
+						<div><span th:class="|swatch tone-${s.tone()}|">■</span> <a class="mono" th:href="@{/stocks}" th:text="${h.code()}">0050</a>
+							<span class="muted small" th:text="|市值 ${@money.plain(h.marketValue())}|">市值 722,400</span>
+							<span class="badge" th:if="${h.pledgedShares() > 0}" th:text="|質押 ${#numbers.formatInteger(h.pledgedShares(), 1, 'COMMA')}|">質押 6,000</span></div>
+						<span class="num" th:classappend="${h.unrealized() != null and h.unrealized().signum() < 0} ? 'negative' : 'positive'"
+								th:text="${h.unrealized() != null} ? ${@money.signed(h.unrealized())} : '—'">−82,710</span>
+						<span class="num pct" th:classappend="${h.returnPercent() != null and h.returnPercent().signum() < 0} ? 'negative' : 'positive'"
+								th:text="${h.returnPercent() != null} ? |${h.returnPercent()}%| : '—'">−10.27%</span>
+					</div>
+				</div>
 			</div>
 		</section>
+
+		<footer class="page-footer mono">資料來源：證交所、櫃買中心每日收盤行情 ・ 平日 14:10 更新，15:00 補抓</footer>
 	</main>
 </div>
 </body>
