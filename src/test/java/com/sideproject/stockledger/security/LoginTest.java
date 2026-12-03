@@ -206,4 +206,21 @@ class LoginTest {
 		return cookie;
 	}
 
+	/**
+	 * 登入頁放太久、或中間程式重啟過，頁面裡的 CSRF token 失效：回到登入頁並說明要重新登入，
+	 * 不顯示「沒有權限」（使用者 2026-11-27 以為是帳密錯了）。
+	 */
+	@Test
+	void expiredLoginPageRedirectsBackToLogin() throws Exception {
+		mvc.perform(post("/login")
+				.param("username", "alice")
+				.param("password", PASSWORD)
+				.with(csrf().useInvalidToken()))
+			.andExpect(status().is3xxRedirection())
+			.andExpect(redirectedUrl("/login?expired"))
+			.andExpect(unauthenticated());
+		mvc.perform(get("/login").param("expired", ""))
+			.andExpect(content().string(containsString("登入頁放太久已經過期，請再登入一次")));
+	}
+
 }

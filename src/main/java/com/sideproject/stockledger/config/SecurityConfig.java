@@ -11,6 +11,9 @@ import org.springframework.security.authentication.LockedException;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.AccessDeniedHandler;
+import org.springframework.security.web.access.AccessDeniedHandlerImpl;
+import org.springframework.security.web.csrf.CsrfException;
 import org.springframework.security.web.authentication.AuthenticationFailureHandler;
 import org.springframework.security.web.authentication.ExceptionMappingAuthenticationFailureHandler;
 import org.springframework.util.Assert;
@@ -51,8 +54,25 @@ public class SecurityConfig {
 				.tokenValiditySeconds(REMEMBER_ME_SECONDS)
 				.userDetailsService(userDetailsService))
 			.logout(logout -> logout
-				.logoutSuccessUrl("/login?logout"));
+				.logoutSuccessUrl("/login?logout"))
+			.exceptionHandling(ex -> ex.accessDeniedHandler(accessDeniedHandler()));
 		return http.build();
+	}
+
+	/**
+	 * 登入頁放太久或程式重啟後，頁面裡的 CSRF token 失效：送出登入時回到登入頁（/login?expired）說明要重新登入，
+	 * 不顯示 403「沒有權限」（使用者會以為帳密錯了）。其他拒絕照舊顯示 403 錯誤頁。
+	 */
+	static AccessDeniedHandler accessDeniedHandler() {
+		AccessDeniedHandlerImpl fallback = new AccessDeniedHandlerImpl();
+		return (request, response, denied) -> {
+			if (denied instanceof CsrfException && "POST".equals(request.getMethod())
+					&& (request.getContextPath() + "/login").equals(request.getRequestURI())) {
+				response.sendRedirect(request.getContextPath() + "/login?expired");
+				return;
+			}
+			fallback.handle(request, response, denied);
+		};
 	}
 
 	private static AuthenticationFailureHandler loginFailureHandler() {

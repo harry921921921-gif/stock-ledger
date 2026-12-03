@@ -15,6 +15,7 @@
 		<p class="alert alert-error" th:if="${param.error}">帳號或密碼錯誤</p>
 		<p class="alert alert-error" th:if="${param.locked}">登入失敗次數過多，請 15 分鐘後再試</p>
 		<p class="alert alert-info" th:if="${param.logout}">已登出</p>
+		<p class="alert alert-info" th:if="${param.expired}">登入頁放太久已經過期，請再登入一次</p>
 
 		<form th:action="@{/login}" method="post">
 			<label for="username">帳號</label>
