@@ -5,14 +5,38 @@
 #   1. 多一個 Caddy 容器：對外只開 80／443，負責 HTTPS 憑證，再轉給 app:8080（app 與 MySQL 照舊只綁 127.0.0.1）。
 #   2. app 開 profile proxy：看得懂 X-Forwarded-Proto、cookie 加 Secure（spec 7.3-3）。
 #   3. 雲端不備份（DR-077⑤，只有假資料）：備份容器放進 profile local-backup，預設不啟動。
+#   4. 展示帳號（spec 7.3-5、DR-079、DR-082）：app 知道哪個帳號是展示帳號（不鎖定、登入頁顯示帳密）；
+#      多一個 demo-reset 容器，每天 04:00 把展示帳號的資料還原成快照。做法見 docs/demo.md。
 
 services:
   app:
     environment:
       SPRING_PROFILES_ACTIVE: proxy
+      DEMO_USERNAME: ${DEMO_USERNAME:-}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-}
 
   backup:
     profiles: ["local-backup"]
+
+  demo-reset:
+    image: mysql:8.4
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      MYSQL_PWD: ${DB_ROOT_PASSWORD}
+      DB_HOST: db
+      DB_NAME: stock_manager
+      DEMO_USERNAME: ${DEMO_USERNAME:-}
+      DEMO_TIME: ${DEMO_TIME:-0400}
+      TZ: Asia/Taipei
+    volumes:
+      # 快照要放 volume（容器重建也不會不見）；demo/ 已列在 .gitignore
+      - ${DEMO_DIR:-./demo}:/demo
+      - ./docker/demo-reset.sh:/demo-reset.sh:ro
+    # 在 Windows 編輯過的腳本可能是 CRLF 換行，先轉成 LF 再執行（和 backup 容器一樣）
+    entrypoint: ["sh", "-c", "tr -d '\r' < /demo-reset.sh > /tmp/demo-reset.sh && exec sh /tmp/demo-reset.sh"]
 
   caddy:
     # 固定大版本（spec 7.3-7）
