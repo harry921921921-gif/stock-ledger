@@ -18,10 +18,12 @@ public class AppUserDetailsService implements UserDetailsService {
 
 	private final AppUserRepository users;
 	private final Clock clock;
+	private final DemoAccount demo;
 
-	public AppUserDetailsService(AppUserRepository users, Clock clock) {
+	public AppUserDetailsService(AppUserRepository users, Clock clock, DemoAccount demo) {
 		this.users = users;
 		this.clock = clock;
+		this.demo = demo;
 	}
 
 	@Override
@@ -29,7 +31,7 @@ public class AppUserDetailsService implements UserDetailsService {
 	public UserDetails loadUserByUsername(String username) {
 		AppUser user = users.findByUsername(AppUser.normalizeUsername(username))
 			.orElseThrow(() -> new UsernameNotFoundException("找不到帳號"));
-		return new AppUserDetails(user, LocalDateTime.now(clock));
+		return new AppUserDetails(user, LocalDateTime.now(clock), demo.isDemo(user.getUsername()));
 	}
 
 }

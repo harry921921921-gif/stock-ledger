@@ -25,13 +25,18 @@ public class AppUserDetails implements UserDetails {
 	private final boolean accountNonLocked;
 
 	public AppUserDetails(AppUser user, LocalDateTime now) {
+		this(user, now, false);
+	}
+
+	/** ignoreLock：展示帳號不受登入鎖定（DR-079），就算資料庫裡還留著鎖定時間也照樣能登入。 */
+	public AppUserDetails(AppUser user, LocalDateTime now, boolean ignoreLock) {
 		this.id = user.getId();
 		this.username = user.getUsername();
 		this.passwordHash = user.getPasswordHash();
 		this.displayName = user.getDisplayName();
 		this.admin = user.getRole() == Role.ADMIN;
 		this.enabled = !user.isDisabled();
-		this.accountNonLocked = !user.isLockedAt(now);
+		this.accountNonLocked = ignoreLock || !user.isLockedAt(now);
 	}
 
 	public Long getId() {

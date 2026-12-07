@@ -24,17 +24,24 @@ public class LoginAttemptListener {
 
 	private final AppUserRepository users;
 	private final Clock clock;
+	private final DemoAccount demo;
 
-	public LoginAttemptListener(AppUserRepository users, Clock clock) {
+	public LoginAttemptListener(AppUserRepository users, Clock clock, DemoAccount demo) {
 		this.users = users;
 		this.clock = clock;
+		this.demo = demo;
 	}
 
 	@EventListener
 	@Transactional(propagation = Propagation.REQUIRES_NEW)
 	public void onFailure(AuthenticationFailureBadCredentialsEvent event) {
+		String username = event.getAuthentication().getName();
+		// 展示帳號不累加失敗次數（DR-079）：密碼公開在登入頁，鎖定只會讓別人把面試官擋在門外
+		if (demo.isDemo(username)) {
+			return;
+		}
 		// 帳號不存在時 Spring 也會發這個事件（不透露帳號存不存在），這時什麼都不做
-		users.findByUsername(AppUser.normalizeUsername(event.getAuthentication().getName()))
+		users.findByUsername(AppUser.normalizeUsername(username))
 			.ifPresent(user -> user.recordLoginFailure(LocalDateTime.now(clock)));
 	}
 
