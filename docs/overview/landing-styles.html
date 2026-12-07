@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>首頁三種風格</title>
+<meta name="description" content="台股資產帳本首頁：民眾版教你怎麼用，專業版說明架構與設計決策。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&family=Noto+Sans+TC:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css">
+<style>
+/*
+VOICE: 誠實、白話的記帳工具；民眾版像朋友教你，專業版像工程師的設計筆記。
+IDEA: 一本手帳——每一頁都是一筆有來源的紀錄。
+PICTURE: 首屏右邊是一張「總覽」卡片（範例資料），專業版換成分層架構圖。
+COLOUR and TYPE: A 紙色＋薄荷、B 深色＋薄荷、C 白底黑字；字體 Manrope／Geist＋Noto Sans TC。
+LAYOUT: 浮動導覽列 → 首屏 → 三步驟 → 功能 → 標語 → 問答 → 結尾行動。
+*/
+:root{--r:16px}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth;scroll-padding-top:96px}
+body{margin:0;overflow-x:clip;-webkit-font-smoothing:antialiased;transition:background-color .3s cubic-bezier(.22,1,.36,1)}
+/* ===== 三種風格 ===== */
+body.sA{color-scheme:light;--bg:#F5F2EA;--surface:#FFFFFF;--line:#E2DCCD;--ink:#1D2925;--muted:#5C6661;--accent:#23805F;--accent-ink:#FFFFFF;--soft:#E3F1EA;--g1:#000000;--g2:#666666;--nav:rgba(255,255,255,.72);font-family:Manrope,"Noto Sans TC",sans-serif}
+body.sB{color-scheme:dark;--bg:#181818;--surface:#272727;--line:#313131;--ink:#F2F2F2;--muted:#ABABAB;--accent:#5CC9A7;--accent-ink:#0B1F18;--soft:#1F1F1F;--g1:#FFFFFF;--g2:#9B9B9B;--nav:rgba(31,31,31,.72);font-family:Manrope,"Noto Sans TC",sans-serif}
+body.sC{color-scheme:light;--bg:#FFFFFF;--surface:#FFFFFF;--line:#1A1A1A;--ink:#111111;--muted:#555555;--accent:#111111;--accent-ink:#FFFFFF;--soft:#F4F4F4;--g1:#000000;--g2:#666666;--nav:rgba(255,255,255,.8);--r:4px;font-family:Geist,"Noto Sans TC",sans-serif}
+body{background:var(--bg);color:var(--ink)}
+.mono{font-family:"Geist Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}
+body:not(.sC) .mono{font-family:inherit;font-variant-numeric:tabular-nums}
+/* ===== 文字樣式（Tailwind 字級） ===== */
+.heading-1{font-size:60px;line-height:1;font-weight:600;letter-spacing:-.01em}
+.heading-3{font-size:36px;line-height:40px;font-weight:600}
+.heading-5{font-size:24px;line-height:32px;font-weight:600}
+.title-2{font-size:18px;line-height:28px;font-weight:500}
+.title-3{font-size:16px;line-height:24px;font-weight:500}
+.title-4{font-size:14px;line-height:20px;font-weight:500}
+.body-3{font-size:16px;line-height:24px;font-weight:400}
+.body-6{font-size:14px;line-height:20px;font-weight:400}
+.caption-4{font-size:12px;line-height:16px;font-weight:500}
+.button-md{font-size:16px;line-height:24px;font-weight:600}
+.button-sm{font-size:14px;line-height:20px;font-weight:600}
+h1,h2,h3{margin:0;text-wrap:balance}p{margin:0;text-wrap:pretty}
+.muted{color:var(--muted)}
+.grad{background:linear-gradient(90deg,var(--g1),var(--g2));-webkit-background-clip:text;background-clip:text;color:transparent}
+/* ===== 導覽列 ===== */
+.skip{position:absolute;left:16px;top:-48px;padding:8px 12px;background:var(--ink);color:var(--bg);border-radius:8px;z-index:60}.skip:focus{top:16px}
+nav.top{position:fixed;top:16px;left:50%;transform:translateX(-50%);z-index:50;display:flex;align-items:center;gap:16px;padding:8px 8px 8px 16px;background:var(--nav);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid var(--line);border-radius:calc(var(--r) + 8px);width:max-content;max-width:calc(100% - 32px)}
+.brand{display:flex;align-items:center;gap:8px;color:var(--ink);text-decoration:none;white-space:nowrap}
+.brand i{font-size:24px;color:var(--accent)}
+.seg{display:flex;padding:2px;border-radius:var(--r);background:var(--soft);border:1px solid var(--line)}
+.seg button{border:0;background:none;color:var(--muted);padding:4px 12px;border-radius:calc(var(--r) - 2px);cursor:pointer;font:inherit;min-height:36px;transition:background-color .3s cubic-bezier(.22,1,.36,1),color .3s cubic-bezier(.22,1,.36,1)}
+.seg button[aria-pressed=true]{background:var(--surface);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.12)}
+.demo{display:flex;align-items:center;gap:8px;padding:4px 8px 4px 12px;border-radius:var(--r);background:var(--soft);white-space:nowrap}
+.demo b{font-weight:600}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:8px 12px;border-radius:calc(var(--r) - 4px);border:1px solid transparent;text-decoration:none;cursor:pointer;font-family:inherit;min-height:40px;white-space:nowrap;transition:transform .5s cubic-bezier(.22,1,.36,1),background-color .3s cubic-bezier(.22,1,.36,1),opacity .3s cubic-bezier(.22,1,.36,1)}
+.btn:hover{transform:translateY(-1px)}.btn:active{transform:scale(.98)}
+.btn-primary{background:var(--accent);color:var(--accent-ink)}
+.btn-ghost{background:transparent;color:var(--ink);border-color:var(--line)}
+.btn-ghost:hover{background:var(--soft)}
+.icon-btn{border:0;background:none;color:var(--muted);cursor:pointer;padding:4px;border-radius:8px;min-width:32px;min-height:32px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.pop{position:absolute;right:8px;top:calc(100% + 8px);width:288px;padding:16px;border-radius:var(--r);background:var(--surface);border:1px solid var(--line);box-shadow:0 16px 40px rgba(0,0,0,.16);opacity:0;transform:translateY(8px);pointer-events:none;transition:opacity .3s cubic-bezier(.22,1,.36,1),transform .5s cubic-bezier(.22,1,.36,1)}
+.pop.open{opacity:1;transform:none;pointer-events:auto}
+.pop p+p{margin-top:8px}
+/* ===== 版面 ===== */
+main{max-width:1200px;margin:0 auto;padding:0 24px}
+section{padding:96px 0}
+.hero{padding-top:160px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:64px;align-items:center}
+.hero .copy{max-width:680px;display:flex;flex-direction:column;gap:24px}
+.cta{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.proof{display:flex;align-items:center;gap:8px}
+.proof i{color:var(--accent);font-size:20px}
+.eyebrow{color:var(--accent)}
+/* B：首屏置中、畫面在下 */
+body.sB .hero{grid-template-columns:minmax(0,1fr);text-align:center;justify-items:center;gap:64px}
+body.sB .hero .copy{align-items:center}body.sB .cta,body.sB .proof{justify-content:center}
+body.sB .hero .pic{width:100%;max-width:880px}
+/* C：大字靠左、右側是帳簿式數字 */
+body.sC .hero{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);align-items:end}
+body.sC .heading-1{font-size:72px;letter-spacing:-.02em}
+body.sC .card{border-width:1px;box-shadow:none}
+/* 總覽卡片 */
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:24px}
+.pic .card{box-shadow:0 24px 64px rgba(0,0,0,.10)}
+body.sB .pic .card{box-shadow:0 24px 64px rgba(0,0,0,.5)}
+.sample{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}
+.tag{padding:2px 8px;border-radius:999px;background:var(--soft)}
+body.sC .tag{border:1px solid var(--line);border-radius:2px;background:none}
+.big{font-size:48px;line-height:1;font-weight:600}
+.rows{display:grid;gap:0;margin-top:24px}
+.row{display:flex;justify-content:space-between;gap:16px;padding:12px 0;border-top:1px solid var(--line)}
+body.sC .row{border-top-style:dashed}
+.row .v{text-align:right;white-space:nowrap}
+.up{color:var(--accent)}
+.meter{height:8px;border-radius:999px;background:var(--soft);overflow:hidden;margin-top:8px}
+.meter span{display:block;height:100%;width:62%;background:var(--accent);border-radius:999px}
+/* 架構圖 */
+.arch{display:grid;gap:12px}
+.layer{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px;border-radius:calc(var(--r) - 8px);border:1px solid var(--line);background:var(--bg)}
+.layer i{font-size:20px;color:var(--accent)}
+.arrow{text-align:center;color:var(--muted);font-size:20px;line-height:1}
+.side{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+/* 區塊 */
+.head{max-width:680px;display:flex;flex-direction:column;gap:12px;margin-bottom:48px}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}
+.step{display:flex;flex-direction:column;gap:12px}
+.num{width:40px;height:40px;border-radius:999px;display:grid;place-items:center;background:var(--soft);color:var(--accent);font-weight:600}
+body.sC .num{border-radius:2px;background:var(--ink);color:var(--bg)}
+.feat{display:flex;flex-direction:column;gap:8px}
+.feat i{font-size:24px;color:var(--accent)}
+.tagline{padding:160px 0;display:flex;justify-content:center}
+.tagline p{max-width:880px;text-align:center}
+.tagline .w{opacity:.3;transition:opacity .6s cubic-bezier(.22,1,.36,1)}
+.tagline .w.on{opacity:1}
+details{border-top:1px solid var(--line);padding:16px 0}
+details:last-child{border-bottom:1px solid var(--line)}
+summary{cursor:pointer;list-style:none;display:flex;justify-content:space-between;gap:16px;align-items:center;min-height:44px}
+summary::-webkit-details-marker{display:none}
+summary i{transition:transform .5s cubic-bezier(.22,1,.36,1)}
+details[open] summary i{transform:rotate(45deg)}
+details p{padding-top:8px;max-width:680px}
+.final{text-align:center;display:flex;flex-direction:column;align-items:center;gap:24px}
+footer{max-width:1200px;margin:0 auto;padding:48px 24px 96px;display:flex;flex-wrap:wrap;gap:16px;justify-content:space-between;border-top:1px solid var(--line)}
+footer a{color:var(--muted)}
+.links{display:flex;gap:16px;flex-wrap:wrap}
+code{font-family:"Geist Mono",ui-monospace,monospace;font-size:.9em;padding:2px 4px;border-radius:4px;background:var(--soft);overflow-wrap:anywhere}
+/* 民眾版／專業版 */
+body[data-view=public] [data-for=pro],body[data-view=pro] [data-for=public]{display:none}
+/* 捲動出現 */
+.rv{opacity:0;transform:translateY(32px);transition:opacity .7s cubic-bezier(.22,1,.36,1),transform .7s cubic-bezier(.22,1,.36,1)}
+.rv.in{opacity:1;transform:none}
+/* 設計稿切換列（不是頁面的一部分） */
+.switch{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:70;display:flex;gap:4px;padding:4px;border-radius:999px;background:#111;color:#fff;box-shadow:0 8px 24px rgba(0,0,0,.3);font-family:Manrope,"Noto Sans TC",sans-serif}
+.switch span{padding:8px 12px;opacity:.6}
+.switch button{border:0;border-radius:999px;padding:8px 16px;background:none;color:#fff;cursor:pointer;font:inherit;min-height:40px}
+.switch button[aria-pressed=true]{background:#fff;color:#111}
+@media (max-width:960px){
+ .hero,body.sC .hero{grid-template-columns:minmax(0,1fr);padding-top:200px}
+ .grid3{grid-template-columns:minmax(0,1fr)}
+ .demo .hide-s{display:none}
+}
+@media (max-width:720px){
+ nav.top{flex-wrap:wrap;justify-content:center;gap:8px;padding:8px}
+ .heading-1,body.sC .heading-1{font-size:36px;line-height:40px}
+ .heading-3{font-size:30px;line-height:36px}
+ .grid2,.side{grid-template-columns:minmax(0,1fr)}
+ .hero{padding-top:240px}
+ .switch span{display:none}
+ .big{font-size:36px}
+}
+@media (prefers-reduced-motion:reduce){
+ *{transition:opacity .2s linear !important;scroll-behavior:auto}
+ .rv{transform:none}.tagline .w{opacity:1}
+}
+</style>
+</head>
+<body class="sA" data-view="public">
+<a class="skip" href="#main">跳到主要內容</a>
+
+<nav class="top" aria-label="主要導覽">
+ <a class="brand title-3" href="#main"><i class="ph ph-notebook" aria-hidden="true"></i>台股資產帳本</a>
+ <div class="seg button-sm" role="group" aria-label="切換版本">
+  <button type="button" data-view-btn="public" aria-pressed="true">民眾版</button>
+  <button type="button" data-view-btn="pro" aria-pressed="false">專業版</button>
+ </div>
+ <div class="demo caption-4">
+  <span><span class="hide-s">展示帳號 </span><b class="mono">demo</b> ／ <b class="mono">{{密碼}}</b></span>
+  <button class="icon-btn" type="button" id="copy" aria-label="複製展示帳號密碼"><i class="ph ph-copy" aria-hidden="true"></i></button>
+ </div>
+ <a class="btn btn-ghost button-sm" href="#signin" id="signup-btn" aria-haspopup="dialog" aria-expanded="false">註冊</a>
+ <a class="btn btn-primary button-sm" href="#signin">登入</a>
+ <div class="pop" id="signup-pop" role="dialog" aria-label="註冊說明">
+  <p class="title-3">目前不開放註冊</p>
+  <p class="body-6 muted">這是作品展示站。想試用的話，請用旁邊的展示帳號登入，資料每天 04:00 會還原。</p>
+ </div>
+</nav>
+
+<main id="main">
+
+ <!-- ===== 首屏 ===== -->
+ <section class="hero" aria-labelledby="hero-title">
+  <div class="copy rv" data-for="public">
+   <p class="title-4 eyebrow">給借錢投資台股的人</p>
+   <h1 id="hero-title" class="heading-1 grad">借來的錢投進股市<br>現在值多少，一眼看清楚</h1>
+   <p class="title-2 muted">把借款、股票和銀行帳戶記進來，系統每天收盤後抓證交所與櫃買中心的價格，幫你算好總資產、損益和維持率。</p>
+   <div class="cta">
+    <a class="btn btn-primary button-md" href="#signin"><i class="ph ph-sign-in" aria-hidden="true"></i>用展示帳號試用</a>
+    <a class="btn btn-ghost button-md" href="#how">看怎麼用</a>
+   </div>
+   <p class="proof body-6 muted"><i class="ph ph-seal-check" aria-hidden="true"></i>股價來自證交所與櫃買中心</p>
+  </div>
+  <div class="copy rv" data-for="pro">
+   <p class="title-4 eyebrow">給面試官與工程師</p>
+   <h1 class="heading-1 grad">一個要用 50 年的記帳系統<br>我是這樣設計的</h1>
+   <p class="title-2 muted">Java 21、Spring Boot、Thymeleaf、MySQL 8.4。每個公式獨立成純 Java 類別並有單元測試，每個重大決定都寫進規格書的決策紀錄。</p>
+   <div class="cta">
+    <a class="btn btn-primary button-md" href="https://github.com/harry921921921-gif/stock-ledger"><i class="ph ph-github-logo" aria-hidden="true"></i>看原始碼</a>
+    <a class="btn btn-ghost button-md" href="#decisions">看設計決策</a>
+   </div>
+   <p class="proof body-6 muted mono"><i class="ph ph-check-circle" aria-hidden="true"></i>80 筆決策紀錄・84 個測試類別・16 個資料庫 migration</p>
+  </div>
+
+  <div class="pic rv" data-for="public">
+   <div class="card" role="img" aria-label="總覽畫面範例：總資產、借款、整戶維持率">
+    <div class="sample"><span class="title-3">總覽</span><span class="tag caption-4 muted">範例資料</span></div>
+    <p class="body-6 muted">總資產</p>
+    <p class="big mono">3,482,617</p>
+    <p class="body-6 up mono">這個月 +41,906（+1.2%）</p>
+    <div class="rows body-6">
+     <div class="row"><span class="muted">借款餘額</span><span class="v mono">1,186,452</span></div>
+     <div class="row"><span class="muted">股票市值</span><span class="v mono">2,764,310</span></div>
+     <div class="row"><span class="muted">下次扣款　12/15</span><span class="v mono">18,347</span></div>
+     <div class="row"><span><span class="muted">整戶維持率</span> <span class="mono">186.4%</span></span><span class="v muted">跌 30.3% 後開始追繳</span></div>
+    </div>
+    <div class="meter" aria-hidden="true"><span></span></div>
+   </div>
+  </div>
+  <div class="pic rv" data-for="pro">
+   <div class="card">
+    <div class="sample"><span class="title-3">分層架構</span><span class="tag caption-4 muted mono">com.sideproject.stockledger</span></div>
+    <div class="arch body-6">
+     <div class="layer"><span><b>Controller</b>　<span class="muted">只收參數、選畫面，不算數字</span></span><i class="ph ph-browser" aria-hidden="true"></i></div>
+     <div class="arrow" aria-hidden="true"><i class="ph ph-arrow-down"></i></div>
+     <div class="layer"><span><b>Service</b>　<span class="muted">協調流程、<code>@Transactional</code></span></span><i class="ph ph-gear-six" aria-hidden="true"></i></div>
+     <div class="arrow" aria-hidden="true"><i class="ph ph-arrow-down"></i></div>
+     <div class="side">
+      <div class="layer"><span><b>Repository</b><br><span class="muted">每個查詢都帶登入者 user_id</span></span><i class="ph ph-database" aria-hidden="true"></i></div>
+      <div class="layer"><span><b>Calculator</b><br><span class="muted">純 Java、不依賴 Spring</span></span><i class="ph ph-function" aria-hidden="true"></i></div>
+     </div>
+    </div>
+   </div>
+  </div>
+ </section>
+
+ <!-- ===== 民眾版 ===== -->
+ <section id="how" data-for="public" aria-labelledby="how-title">
+  <div class="head rv"><h2 id="how-title" class="heading-3">三步驟記好，之後每天看就好</h2><p class="body-3 muted">第一次登入會有引導，照著填就能完成。之後只要有買賣、配息或還款再記一筆。</p></div>
+  <div class="grid3">
+   <div class="card step rv"><span class="num">1</span><h3 class="heading-5">你的錢放在哪些帳戶</h3><p class="body-3 muted">記下銀行和證券交割帳戶，以及現在的餘額。</p></div>
+   <div class="card step rv"><span class="num">2</span><h3 class="heading-5">記你的借款</h3><p class="body-3 muted">信貸、房貸或質押借款，填利率和還款方式，每期利息系統幫你算。</p></div>
+   <div class="card step rv"><span class="num">3</span><h3 class="heading-5">記你的股票</h3><p class="body-3 muted">輸入目前持股，完成後拿銀行和券商 App 對照數字。</p></div>
+  </div>
+ </section>
+
+ <section data-for="public" aria-labelledby="feat-title">
+  <div class="head rv"><h2 id="feat-title" class="heading-3">每天打開會看到這些</h2></div>
+  <div class="grid2">
+   <div class="card feat rv"><i class="ph ph-chart-line-up" aria-hidden="true"></i><h3 class="title-2">總資產和這個月變化</h3><p class="body-3 muted">帳戶、股票、借款加總成一個數字，看得到每個月是多是少。</p></div>
+   <div class="card feat rv"><i class="ph ph-warning-circle" aria-hidden="true"></i><h3 class="title-2">跌多少會被追繳</h3><p class="body-3 muted">質押和融資的維持率，換算成「股價再一起跌幾 % 會被追繳」。</p></div>
+   <div class="card feat rv"><i class="ph ph-receipt" aria-hidden="true"></i><h3 class="title-2">手續費和稅自動算</h3><p class="body-3 muted">買賣時依你的券商折扣算手續費與證交稅，配息時扣二代健保。</p></div>
+   <div class="card feat rv"><i class="ph ph-arrows-split" aria-hidden="true"></i><h3 class="title-2">分割和除權息不用自己改</h3><p class="body-3 muted">系統照證交所與櫃買中心的公告，提醒你處理股票分割與配息。</p></div>
+  </div>
+ </section>
+
+ <div class="tagline" data-for="public"><p class="heading-3 js-words">不用再開 三個 App 拼湊 自己 到底 賺了 多少， 借來的錢 現在 值多少 一眼 就知道。</p></div>
+
+ <section data-for="public" aria-labelledby="faq-title">
+  <div class="head rv"><h2 id="faq-title" class="heading-3">常見問題</h2></div>
+  <div class="rv">
+   <details><summary class="title-2">股價是從哪裡來的？<i class="ph ph-plus" aria-hidden="true"></i></summary><p class="body-3 muted">週一到週五 14:10 由程式抓證交所與櫃買中心的每日收盤行情，不會由 AI 抓價或猜數字。</p></details>
+   <details><summary class="title-2">支援哪些股票？<i class="ph ph-plus" aria-hidden="true"></i></summary><p class="body-3 muted">上市與上櫃的一般股票、ETF 和債券 ETF。不支援興櫃、權證與可轉債。</p></details>
+   <details><summary class="title-2">展示帳號的資料會被別人改掉嗎？<i class="ph ph-plus" aria-hidden="true"></i></summary><p class="body-3 muted">會，大家共用同一個展示帳號，但每天 04:00 會還原成原本的範例資料。</p></details>
+   <details><summary class="title-2">別人看得到我的資料嗎？<i class="ph ph-plus" aria-hidden="true"></i></summary><p class="body-3 muted">看不到。每一次讀資料都只取目前登入者自己的紀錄。</p></details>
+   <details><summary class="title-2">記錯了可以改嗎？<i class="ph ph-plus" aria-hidden="true"></i></summary><p class="body-3 muted">可以修改或作廢，系統會保留修改前的版本，不會直接刪掉。</p></details>
+   <details><summary class="title-2">怎麼拿到自己的帳號？<i class="ph ph-plus" aria-hidden="true"></i></summary><p class="body-3 muted">目前不開放註冊，帳號由管理者建立。想先看看，請用展示帳號。</p></details>
+  </div>
+ </section>
+
+ <!-- ===== 專業版 ===== -->
+ <section id="decisions" data-for="pro" aria-labelledby="dec-title">
+  <div class="head rv"><h2 id="dec-title" class="heading-3">幾個寫死在架構裡的規則</h2><p class="body-3 muted">每一條背後都有理由與放棄的選項，記在 <code>docs/spec.md</code> 第 8 節。</p></div>
+  <div class="grid2">
+   <div class="card feat rv"><i class="ph ph-currency-circle-dollar" aria-hidden="true"></i><h3 class="title-2">金額一律 BigDecimal</h3><p class="body-3 muted">禁止 double。每次除法都指定 RoundingMode：手續費與證交稅無條件捨去、利息無條件進位、二代健保四捨五入。</p></div>
+   <div class="card feat rv"><i class="ph ph-scroll" aria-hidden="true"></i><h3 class="title-2">只存事件，不存結果</h3><p class="body-3 muted">持股、餘額、報酬率都由交易與資金異動推算。修改前先寫一筆 revision，作廢用旗標，不硬刪除。</p></div>
+   <div class="card feat rv"><i class="ph ph-shield-check" aria-hidden="true"></i><h3 class="title-2">user_id 只從 Spring Security 取</h3><p class="body-3 muted">Service 不收 userId 參數，畫面傳來的 user_id 一律不信，每個 Repository 查詢都帶登入者。</p></div>
+   <div class="card feat rv"><i class="ph ph-calendar-check" aria-hidden="true"></i><h3 class="title-2">為 50 年設計的 schema</h3><p class="body-3 muted">日期用 DATE／DATETIME，不用 2038 年就爆掉的 TIMESTAMP；變更只透過 Flyway，跑過的 migration 不改。</p></div>
+   <div class="card feat rv"><i class="ph ph-sliders" aria-hidden="true"></i><h3 class="title-2">費率不寫死</h3><p class="body-3 muted">手續費折扣、融資利率、維持率門檻、二代健保費率都從 RateSetting 依生效日期取得。</p></div>
+   <div class="card feat rv"><i class="ph ph-test-tube" aria-hidden="true"></i><h3 class="title-2">公式都有單元測試</h3><p class="body-3 muted">Calculator 是純 Java，不靠 Spring 就能測；整合測試用 Testcontainers 跑真的 MySQL。</p></div>
+  </div>
+ </section>
+
+ <div class="tagline" data-for="pro"><p class="heading-3 js-words">規則 寫在 程式裡， 理由 寫在 決策紀錄裡。</p></div>
+
+ <section data-for="pro" aria-labelledby="ops-title">
+  <div class="head rv"><h2 id="ops-title" class="heading-3">部署與安全</h2></div>
+  <div class="grid3">
+   <div class="card feat rv"><i class="ph ph-cube" aria-hidden="true"></i><h3 class="title-2">Docker Compose</h3><p class="body-3 muted">app 與 MySQL 一起啟動，容器只綁 127.0.0.1，對外只開 Caddy 的 HTTPS。</p></div>
+   <div class="card feat rv"><i class="ph ph-lock-key" aria-hidden="true"></i><h3 class="title-2">備份加密</h3><p class="body-3 muted">每日 mysqldump 用 AES-256 加密，寫完立刻解密驗證一次才算成功。</p></div>
+   <div class="card feat rv"><i class="ph ph-key" aria-hidden="true"></i><h3 class="title-2">帳密不進版控</h3><p class="body-3 muted">密碼用 BCrypt，連線資訊與金鑰只放 <code>.env</code>，登入失敗 5 次鎖 15 分鐘。</p></div>
+  </div>
+ </section>
+
+ <!-- ===== 結尾 ===== -->
+ <section id="signin" class="final rv" aria-labelledby="end-title">
+  <h2 id="end-title" class="heading-3" data-for="public">用展示帳號，三分鐘看完整個流程</h2>
+  <h2 class="heading-3" data-for="pro">從規格書開始讀，或直接看程式</h2>
+  <div class="cta">
+   <a class="btn btn-primary button-md" href="#signin" data-for="public"><i class="ph ph-sign-in" aria-hidden="true"></i>用展示帳號試用</a>
+   <a class="btn btn-primary button-md" href="https://github.com/harry921921921-gif/stock-ledger" data-for="pro"><i class="ph ph-github-logo" aria-hidden="true"></i>看原始碼</a>
+  </div>
+  <p class="body-6 muted">展示帳號 <b class="mono">demo</b> ／ <b class="mono">{{密碼}}</b>，資料每天 04:00 還原</p>
+ </section>
+</main>
+
+<footer class="body-6 muted">
+ <span>台股資產帳本・個人作品</span>
+ <div class="links"><a href="https://github.com/harry921921921-gif/stock-ledger">GitHub</a><a href="#main">回到頂端</a></div>
+</footer>
+
+<div class="switch body-6" role="group" aria-label="設計稿風格切換">
+ <span>設計稿</span>
+ <button type="button" data-style="sA" aria-pressed="true">A 手帳・薄荷</button>
+ <button type="button" data-style="sB" aria-pressed="false">B 夜間</button>
+ <button type="button" data-style="sC" aria-pressed="false">C 極簡帳簿</button>
+</div>
+
+<script>
+{
+ const body=document.body;
+ const io=new IntersectionObserver(es=>{for(const e of es)if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target)}},{threshold:.15});
+ const watch=()=>document.querySelectorAll('.rv:not(.in)').forEach(el=>io.observe(el));
+ // 標語逐詞亮起
+ for(const p of document.querySelectorAll('.js-words')){p.innerHTML=p.textContent.trim().split(/\s+/).map(w=>'<span class="w">'+w+'</span>').join('')}
+ const wio=new IntersectionObserver(es=>{for(const e of es)if(e.isIntersecting){e.target.classList.add('on');wio.unobserve(e.target)}},{rootMargin:'0px 0px -40% 0px'});
+ document.querySelectorAll('.w').forEach((w,i)=>{w.style.transitionDelay='0ms';wio.observe(w)});
+ // 民眾版／專業版
+ const setView=v=>{body.dataset.view=v;document.querySelectorAll('[data-view-btn]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.viewBtn===v));try{localStorage.setItem('lv',v)}catch(e){}watch()};
+ document.querySelectorAll('[data-view-btn]').forEach(b=>b.addEventListener('click',()=>setView(b.dataset.viewBtn)));
+ // 設計稿風格
+ const setStyle=s=>{body.classList.remove('sA','sB','sC');body.classList.add(s);document.querySelectorAll('[data-style]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.style===s));try{localStorage.setItem('ls',s)}catch(e){}};
+ document.querySelectorAll('[data-style]').forEach(b=>b.addEventListener('click',()=>setStyle(b.dataset.style)));
+ try{const s=localStorage.getItem('ls');if(s)setStyle(s);const v=localStorage.getItem('lv');if(v)setView(v)}catch(e){}
+ // 註冊說明
+ const sb=document.getElementById('signup-btn'),pop=document.getElementById('signup-pop');
+ sb.addEventListener('click',e=>{e.preventDefault();const o=pop.classList.toggle('open');sb.setAttribute('aria-expanded',o)});
+ document.addEventListener('click',e=>{if(!pop.contains(e.target)&&e.target!==sb&&!sb.contains(e.target)){pop.classList.remove('open');sb.setAttribute('aria-expanded','false')}});
+ document.addEventListener('keydown',e=>{if(e.key==='Escape'){pop.classList.remove('open');sb.setAttribute('aria-expanded','false')}});
+ // 複製展示帳號
+ const cp=document.getElementById('copy');
+ cp.addEventListener('click',async()=>{try{await navigator.clipboard.writeText('demo');cp.innerHTML='<i class="ph ph-check" aria-hidden="true"></i>'}catch(e){cp.innerHTML='<i class="ph ph-x" aria-hidden="true"></i>'}setTimeout(()=>cp.innerHTML='<i class="ph ph-copy" aria-hidden="true"></i>',1600)});
+ watch();
+}
+</script>
+</body>
+</html>
