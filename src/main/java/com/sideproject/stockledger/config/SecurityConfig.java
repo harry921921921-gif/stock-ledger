@@ -30,7 +30,8 @@ public class SecurityConfig {
 
 	@Bean
 	public SecurityFilterChain securityFilterChain(HttpSecurity http, AppUserDetailsService userDetailsService,
-			@Value("${app.remember-me.key}") String rememberMeKey) throws Exception {
+			@Value("${app.remember-me.key}") String rememberMeKey,
+			@Value("${app.remember-me.secure-cookie:false}") boolean rememberMeSecureCookie) throws Exception {
 		Assert.hasText(rememberMeKey, "請在 .env 設定 REMEMBER_ME_KEY（一長串隨機字元）");
 
 		http
@@ -49,10 +50,17 @@ public class SecurityConfig {
 				.permitAll())
 			// 雜湊 token：cookie 內含帳號、到期時間與簽章；改密碼後舊 cookie 自動失效。
 			// 不用 persistent_logins 表，因為它沒有流水號主鍵、預設 schema 還用 TIMESTAMP（違反 spec 7.2）。
-			.rememberMe(remember -> remember
-				.key(rememberMeKey)
-				.tokenValiditySeconds(REMEMBER_ME_SECONDS)
-				.userDetailsService(userDetailsService))
+			.rememberMe(remember -> {
+				remember
+					.key(rememberMeKey)
+					.tokenValiditySeconds(REMEMBER_ME_SECONDS)
+					.userDetailsService(userDetailsService);
+				// spec 7.3-3：在 HTTPS 代理後面（profile proxy）才強制 Secure；
+				// 本機不呼叫，維持 Spring 預設（依連線是不是 https 決定），否則本機 http 會拿不到 cookie
+				if (rememberMeSecureCookie) {
+					remember.useSecureCookie(true);
+				}
+			})
 			.logout(logout -> logout
 				.logoutSuccessUrl("/login?logout"))
 			.exceptionHandling(ex -> ex.accessDeniedHandler(accessDeniedHandler()));
