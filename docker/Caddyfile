@@ -1,0 +1,16 @@
+# spec 7.3-2：雲端展示站的 HTTPS 反向代理（只在雲端用，見 docker-compose.prod.yml）。
+# - 網域從環境變數 SITE_DOMAIN 讀（例如 xxx.duckdns.org），寫在雲端主機的 .env。
+# - 寫上網域，Caddy 就會自動向 Let's Encrypt 申請憑證、到期前自動續期，並把 http 一律轉到 https。
+# - Caddy 轉給 app 時會自動帶 X-Forwarded-Proto/For，app 開 profile proxy 後才看得懂（spec 7.3-3）。
+# 之後要換自己的網域：只改 .env 的 SITE_DOMAIN 和 DNS，這個檔不用動。
+
+{$SITE_DOMAIN} {
+	header {
+		# HSTS：瀏覽器記住這個網站一年內只用 https 連；不加 includeSubDomains／preload，免得影響不到的網域被綁住
+		Strict-Transport-Security "max-age=31536000"
+		# 不透露伺服器軟體
+		-Server
+	}
+
+	reverse_proxy app:8080
+}

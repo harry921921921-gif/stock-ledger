@@ -1,0 +1,37 @@
+# 雲端展示站（Oracle 主機）用：疊在 docker-compose.yml 上面，只寫「和本機不同的地方」。
+#   啟動：docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+#   本機照舊只用 docker compose up -d --build，不會讀到這個檔。
+# 和本機的差別（spec 7.3、DR-077、DR-078）：
+#   1. 多一個 Caddy 容器：對外只開 80／443，負責 HTTPS 憑證，再轉給 app:8080（app 與 MySQL 照舊只綁 127.0.0.1）。
+#   2. app 開 profile proxy：看得懂 X-Forwarded-Proto、cookie 加 Secure（spec 7.3-3）。
+#   3. 雲端不備份（DR-077⑤，只有假資料）：備份容器放進 profile local-backup，預設不啟動。
+
+services:
+  app:
+    environment:
+      SPRING_PROFILES_ACTIVE: proxy
+
+  backup:
+    profiles: ["local-backup"]
+
+  caddy:
+    # 固定大版本（spec 7.3-7）
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - app
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN:?請在 .env 設定 SITE_DOMAIN（例如 xxx.duckdns.org）}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      # 憑證一定要放 volume：容器重建時不用重新申請（Let's Encrypt 有申請次數上限）
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  caddy-data:
+  caddy-config:
