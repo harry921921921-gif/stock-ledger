@@ -53,7 +53,7 @@ class BehindProxyTest {
 
 	@Test
 	void redirectToLoginStaysOnHttps() throws Exception {
-		HttpResponse<String> response = new ProxyHeadersSupport(port).getAsIfHttps("/");
+		HttpResponse<String> response = new ProxyHeadersSupport(port).getAsIfHttps("/settings");
 
 		assertThat(response.statusCode()).isEqualTo(302);
 		assertThat(response.headers().firstValue("Location")).hasValueSatisfying(

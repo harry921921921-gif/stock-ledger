@@ -7,6 +7,7 @@ import jakarta.servlet.DispatcherType;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.LockedException;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -39,6 +40,8 @@ public class SecurityConfig {
 				// 錯誤頁要公開：不然逾時後送出登入表單會被導回登入頁，而且登入完會停在 /error
 				.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
 				.requestMatchers("/login", "/css/**", "/js/**", "/error").permitAll()
+				// 首頁（DR-081）：只開放 GET /；沒登入看介紹頁、有登入照舊是總覽，由 HomeController 分流
+				.requestMatchers(HttpMethod.GET, "/").permitAll()
 				.requestMatchers("/settings/users/**", "/stocks/*/dividends-per-year", "/settings/data/export-all",
 						"/settings/data/drill").hasRole("ADMIN")
 				.anyRequest().authenticated())

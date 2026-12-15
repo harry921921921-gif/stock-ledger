@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" xmlns:th="http://www.thymeleaf.org">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>台股資產帳本</title>
+	<meta name="description" content="把借款、股票和銀行帳戶記在一起，每天收盤後算好總資產、損益和維持率。">
+	<link rel="stylesheet" th:href="@{/css/theme-techo.css}">
+	<link rel="stylesheet" th:href="@{/css/landing.css}">
+	<script th:src="@{/js/landing.js}"></script>
+</head>
+<!--/* 首頁（spec 第 3 節「首頁」、DR-081）：文字都寫死在這裡，只有展示帳號的帳密從 DemoAccount 來。
+       民眾版／專業版用 data-for 標記，切換只在瀏覽器裡做（landing.js）。 */-->
+<body data-view="public">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+	<symbol id="i-book" viewBox="0 0 24 24"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/><path d="M9 8h6"/></symbol>
+	<symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+	<symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+	<symbol id="i-login" viewBox="0 0 24 24"><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4"/><path d="M3 12h11"/><path d="M10 8l4 4-4 4"/></symbol>
+	<symbol id="i-seal" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12.2l2.8 2.8L16.5 9.3"/></symbol>
+	<symbol id="i-code" viewBox="0 0 24 24"><path d="M8 7l-5 5 5 5"/><path d="M16 7l5 5-5 5"/><path d="M13.5 4l-3 16"/></symbol>
+	<symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v16"/><path d="M6 14l6 6 6-6"/></symbol>
+	<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+	<symbol id="i-chart" viewBox="0 0 24 24"><path d="M3 20h18"/><path d="M4 16l5-5 4 3 7-8"/><path d="M15 6h5v5"/></symbol>
+	<symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3l10 18H2z"/><path d="M12 10v5"/><path d="M12 18h.01"/></symbol>
+	<symbol id="i-receipt" viewBox="0 0 24 24"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></symbol>
+	<symbol id="i-split" viewBox="0 0 24 24"><path d="M12 21v-7"/><path d="M12 14L6 6"/><path d="M12 14l6-8"/><path d="M3 6h5V3M21 6h-5V3"/></symbol>
+	<symbol id="i-coin" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M15 9.5a3 2.5 0 0 0-3-1.5c-1.7 0-3 .9-3 2s1.3 1.7 3 2 3 .9 3 2-1.3 2-3 2a3 2.5 0 0 1-3-1.5"/><path d="M12 6v2M12 16v2"/></symbol>
+	<symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6h.01M4 12h.01M4 18h.01"/></symbol>
+	<symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-4.5"/></symbol>
+	<symbol id="i-cal" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></symbol>
+	<symbol id="i-slider" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></symbol>
+	<symbol id="i-test" viewBox="0 0 24 24"><path d="M9 3h6M10 3v6L4.5 19a1.5 1.5 0 0 0 1.3 2h12.4a1.5 1.5 0 0 0 1.3-2L14 9V3"/><path d="M7 15h10"/></symbol>
+	<symbol id="i-box" viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/></symbol>
+	<symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+	<symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3"/></symbol>
+	<symbol id="i-web" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/></symbol>
+	<symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></symbol>
+	<symbol id="i-db" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></symbol>
+	<symbol id="i-fx" viewBox="0 0 24 24"><path d="M14 4h-1.5A2.5 2.5 0 0 0 10 6.5V20M7 10h7"/><path d="M15 13l5 6M20 13l-5 6"/></symbol>
+</svg>
+
+<a class="skip" href="#main">跳到主要內容</a>
+
+<nav class="top" aria-label="主要導覽">
+	<a class="brand" href="#main"><svg class="ic"><use href="#i-book"/></svg>台股資產帳本</a>
+	<div class="seg" role="group" aria-label="切換版本">
+		<button type="button" data-view-btn="public" aria-pressed="true">民眾版</button>
+		<button type="button" data-view-btn="pro" aria-pressed="false">專業版</button>
+	</div>
+	<div class="demo" th:if="${demoUsername}">
+		<span><span class="hide-s">展示帳號 </span><b th:text="${demoUsername}">demo</b> ／ <b th:text="${demoPassword}">password</b></span>
+		<button class="icon-btn" type="button" id="copy" th:data-copy="${demoUsername}" aria-label="複製展示帳號"><svg class="ic"><use href="#i-copy"/></svg></button>
+	</div>
+	<a class="btn btn-ghost" th:href="@{/login}" id="signup-btn" aria-haspopup="dialog" aria-expanded="false">註冊</a>
+	<a class="btn btn-primary" th:href="@{/login}">登入</a>
+	<div class="pop" id="signup-pop" role="dialog" aria-label="註冊說明">
+		<p class="b"><b>目前不開放註冊</b></p>
+		<p class="s muted" th:if="${demoUsername}">這是作品展示站。想試用的話，請用旁邊的展示帳號登入，資料每天 04:00 會還原。</p>
+		<p class="s muted" th:unless="${demoUsername}">這是作品展示站，帳號由管理者建立。</p>
+	</div>
+</nav>
+
+<main id="main">
+
+	<section class="hero" aria-labelledby="hero-title">
+		<div class="copy rv" data-for="public">
+			<p class="eyebrow">給借錢投資台股的人</p>
+			<h1 id="hero-title" class="h1">借來的錢投進股市<br><span class="mark">現在值多少</span>，一眼看清楚</h1>
+			<p class="lead muted">把借款、股票和銀行帳戶記進來，系統每天收盤後抓證交所與櫃買中心的價格，幫你算好總資產、損益和維持率。</p>
+			<div class="cta">
+				<a class="btn btn-primary btn-lg" th:href="@{/login}"><svg class="ic"><use href="#i-login"/></svg><th:block th:text="${demoUsername != null} ? '用展示帳號試用' : '登入'">登入</th:block></a>
+				<a class="btn btn-ghost btn-lg" href="#how">看怎麼用</a>
+			</div>
+			<p class="proof s muted"><svg class="ic"><use href="#i-seal"/></svg>股價來自證交所與櫃買中心</p>
+		</div>
+		<div class="copy rv" data-for="pro">
+			<p class="eyebrow">給面試官與工程師</p>
+			<h1 class="h1">一個要用 50 年的記帳系統<br><span class="mark">我是這樣設計的</span></h1>
+			<p class="lead muted">Java 21、Spring Boot、Thymeleaf、MySQL 8.4。每個公式獨立成純 Java 類別並有單元測試，每個重大決定都寫進規格書的決策紀錄。</p>
+			<div class="cta">
+				<a class="btn btn-primary btn-lg" href="https://github.com/harry921921921-gif/stock-ledger"><svg class="ic"><use href="#i-code"/></svg>看原始碼</a>
+				<a class="btn btn-ghost btn-lg" href="#decisions">看設計決策</a>
+			</div>
+			<!--/* 數字寫死，發版前重新數一次（DR-081、spec 第 9 節）。2026-12-15 數的。 */-->
+			<p class="proof s muted num-f"><svg class="ic"><use href="#i-seal"/></svg>82 筆決策紀錄・88 個測試類別・16 個資料庫 migration</p>
+		</div>
+
+		<div class="pic rv" data-for="public">
+			<div class="card tape tilt-r" role="img" aria-label="總覽畫面範例：總資產、借款、整戶維持率">
+				<div class="sample"><span class="h3">總覽</span><span class="tag muted">範例資料</span></div>
+				<p class="s muted">總資產</p>
+				<p class="big num-f mark">3,482,617</p>
+				<p class="s up num-f gap-t">這個月 +41,906（+1.2%）</p>
+				<div class="rows s">
+					<div class="row"><span class="muted">借款餘額</span><span class="dots"></span><span class="v num-f">1,186,452</span></div>
+					<div class="row"><span class="muted">股票市值</span><span class="dots"></span><span class="v num-f">2,764,310</span></div>
+					<div class="row"><span class="muted">下次扣款　12/15</span><span class="dots"></span><span class="v num-f">18,347</span></div>
+				</div>
+				<div class="gauge-box s">
+					<div class="gauge-head"><span><span class="muted">整戶維持率</span> <b class="num-f">186.4%</b></span><span class="muted">跌 30.3% 後開始追繳</span></div>
+					<div class="meter" aria-hidden="true"><span></span></div>
+				</div>
+			</div>
+		</div>
+		<div class="pic rv" data-for="pro">
+			<div class="card tape t3 tilt-r">
+				<div class="sample"><span class="h3">分層架構</span><span class="tag muted"><code class="plain">com.sideproject.stockledger</code></span></div>
+				<div class="arch s">
+					<div class="layer"><span><b>Controller</b>　<span class="muted">只收參數、選畫面，不算數字</span></span><svg class="ic"><use href="#i-web"/></svg></div>
+					<div class="arrow" aria-hidden="true"><svg class="ic"><use href="#i-down"/></svg></div>
+					<div class="layer"><span><b>Service</b>　<span class="muted">協調流程、<code>@Transactional</code></span></span><svg class="ic"><use href="#i-gear"/></svg></div>
+					<div class="arrow" aria-hidden="true"><svg class="ic"><use href="#i-down"/></svg></div>
+					<div class="side">
+						<div class="layer"><span><b>Repository</b><br><span class="muted">每個查詢都帶登入者 user_id</span></span><svg class="ic"><use href="#i-db"/></svg></div>
+						<div class="layer"><span><b>Calculator</b><br><span class="muted">純 Java、不依賴 Spring</span></span><svg class="ic"><use href="#i-fx"/></svg></div>
+					</div>
+				</div>
+			</div>
+		</div>
+	</section>
+
+	<!--/* ===== 民眾版 ===== */-->
+	<section id="how" data-for="public" aria-labelledby="how-title">
+		<div class="head rv"><h2 id="how-title" class="h2">三步驟記好，之後每天看就好</h2><p class="b muted">第一次登入會有引導，照著填就能完成。之後只要有買賣、配息或還款再記一筆。</p></div>
+		<div class="grid3">
+			<div class="card step tape tilt-l rv"><span class="step-n">1</span><h3 class="h3">你的錢放在哪些帳戶</h3><p class="b muted">記下銀行和證券交割帳戶，以及現在的餘額。</p></div>
+			<div class="card step tape t2 tilt-r rv"><span class="step-n">2</span><h3 class="h3">記你的借款</h3><p class="b muted">信貸、房貸或質押借款，填利率和還款方式，每期利息系統幫你算。</p></div>
+			<div class="card step tape t3 tilt-l rv"><span class="step-n">3</span><h3 class="h3">記你的股票</h3><p class="b muted">輸入目前持股，完成後拿銀行和券商 App 對照數字。</p></div>
+		</div>
+	</section>
+
+	<section data-for="public" aria-labelledby="feat-title">
+		<div class="head rv"><h2 id="feat-title" class="h2">每天打開會看到這些</h2></div>
+		<div class="grid2">
+			<div class="card feat rv"><svg class="ic"><use href="#i-chart"/></svg><h3 class="h3">總資產和這個月變化</h3><p class="b muted">帳戶、股票、借款加總成一個數字，看得到每個月是多是少。</p></div>
+			<div class="card feat rv"><svg class="ic"><use href="#i-alert"/></svg><h3 class="h3">跌多少會被追繳</h3><p class="b muted">質押和融資的維持率，換算成「再跌多少 % 會開始追繳」。</p></div>
+			<div class="card feat rv"><svg class="ic"><use href="#i-receipt"/></svg><h3 class="h3">手續費和稅自動算</h3><p class="b muted">買賣時依你的券商折扣算手續費與證交稅，配息時扣二代健保。</p></div>
+			<div class="card feat rv"><svg class="ic"><use href="#i-split"/></svg><h3 class="h3">分割和除權息不用自己改</h3><p class="b muted">系統照證交所與櫃買中心的公告，提醒你處理股票分割與配息。</p></div>
+		</div>
+	</section>
+
+	<div class="tagline" data-for="public"><p class="h2 js-words">不用再開 三個 App 拼湊 自己 到底 賺了 多少， 借來的錢 現在 值多少 一眼 就知道。</p></div>
+
+	<section data-for="public" aria-labelledby="faq-title">
+		<div class="head rv"><h2 id="faq-title" class="h2">常見問題</h2></div>
+		<div class="faq rv">
+			<details><summary class="b"><b>股價是從哪裡來的？</b><svg class="ic"><use href="#i-plus"/></svg></summary><p class="b muted">週一到週五 14:10 由程式抓證交所與櫃買中心的每日收盤行情。</p></details>
+			<details><summary class="b"><b>支援哪些股票？</b><svg class="ic"><use href="#i-plus"/></svg></summary><p class="b muted">上市與上櫃的一般股票、ETF 和債券 ETF。不支援興櫃、權證與可轉債。</p></details>
+			<details th:if="${demoUsername}"><summary class="b"><b>展示帳號的資料會被別人改掉嗎？</b><svg class="ic"><use href="#i-plus"/></svg></summary><p class="b muted">會，大家共用同一個展示帳號，但每天 04:00 會還原成原本的範例資料。</p></details>
+			<details><summary class="b"><b>別人看得到我的資料嗎？</b><svg class="ic"><use href="#i-plus"/></svg></summary><p class="b muted">看不到。每一次讀資料都只取目前登入者自己的紀錄。</p></details>
+			<details><summary class="b"><b>記錯了可以改嗎？</b><svg class="ic"><use href="#i-plus"/></svg></summary><p class="b muted">可以修改或作廢，系統會保留修改前的版本，不會直接刪掉。</p></details>
+			<details><summary class="b"><b>怎麼拿到自己的帳號？</b><svg class="ic"><use href="#i-plus"/></svg></summary><p class="b muted">目前不開放註冊，帳號由管理者建立。<th:block th:if="${demoUsername}">想先看看，請用展示帳號。</th:block></p></details>
+		</div>
+	</section>
+
+	<!--/* ===== 專業版 ===== */-->
+	<section id="decisions" data-for="pro" aria-labelledby="dec-title">
+		<div class="head rv"><h2 id="dec-title" class="h2">幾個寫死在架構裡的規則</h2><p class="b muted">每一條背後都有理由與放棄的選項，記在 <code>docs/spec.md</code> 第 8 節。</p></div>
+		<div class="grid2">
+			<div class="card feat rv"><svg class="ic"><use href="#i-coin"/></svg><h3 class="h3">金額一律 BigDecimal</h3><p class="b muted">禁止 double。每次除法都指定 RoundingMode：手續費與證交稅無條件捨去、利息無條件進位、二代健保四捨五入。</p></div>
+			<div class="card feat rv"><svg class="ic"><use href="#i-list"/></svg><h3 class="h3">只存事件，不存結果</h3><p class="b muted">持股、餘額、報酬率都由交易與資金異動推算。修改前先寫一筆 revision，作廢用旗標，不硬刪除。</p></div>
+			<div class="card feat rv"><svg class="ic"><use href="#i-shield"/></svg><h3 class="h3">user_id 只從 Spring Security 取</h3><p class="b muted">Service 不收 userId 參數，畫面傳來的 user_id 一律不信，每個 Repository 查詢都帶登入者。</p></div>
+			<div class="card feat rv"><svg class="ic"><use href="#i-cal"/></svg><h3 class="h3">為 50 年設計的 schema</h3><p class="b muted">日期用 DATE／DATETIME，不用 2038 年就爆掉的 TIMESTAMP；變更只透過 Flyway，跑過的 migration 不改。</p></div>
+			<div class="card feat rv"><svg class="ic"><use href="#i-slider"/></svg><h3 class="h3">費率不寫死</h3><p class="b muted">手續費折扣、融資利率、維持率門檻、二代健保費率都從 RateSetting 依生效日期取得。</p></div>
+			<div class="card feat rv"><svg class="ic"><use href="#i-test"/></svg><h3 class="h3">公式都有單元測試</h3><p class="b muted">Calculator 是純 Java，不靠 Spring 就能測；整合測試用 Testcontainers 跑真的 MySQL。</p></div>
+		</div>
+	</section>
+
+	<div class="tagline" data-for="pro"><p class="h2 js-words">規則 寫在 程式裡， 理由 寫在 決策紀錄裡。</p></div>
+
+	<section data-for="pro" aria-labelledby="ops-title">
+		<div class="head rv"><h2 id="ops-title" class="h2">部署與安全</h2></div>
+		<div class="grid3">
+			<div class="card feat tape tilt-l rv"><svg class="ic"><use href="#i-box"/></svg><h3 class="h3">Docker Compose</h3><p class="b muted">app 與 MySQL 一起啟動，容器只綁 127.0.0.1，對外只開 Caddy 的 HTTPS。</p></div>
+			<div class="card feat tape t2 tilt-r rv"><svg class="ic"><use href="#i-lock"/></svg><h3 class="h3">備份加密</h3><p class="b muted">每日 mysqldump 用 AES-256 加密，寫完立刻解密驗證一次才算成功。</p></div>
+			<div class="card feat tape t3 tilt-l rv"><svg class="ic"><use href="#i-key"/></svg><h3 class="h3">帳密不進版控</h3><p class="b muted">密碼用 BCrypt，連線資訊與金鑰只放 <code>.env</code>，登入失敗 5 次鎖 15 分鐘。</p></div>
+		</div>
+	</section>
+
+	<!--/* ===== 結尾 ===== */-->
+	<section id="signin" class="final rv" aria-labelledby="end-title">
+		<div class="card tape t2">
+			<h2 id="end-title" class="h2" data-for="public" th:text="${demoUsername != null} ? '用展示帳號，三分鐘看完整個流程' : '已經有帳號了嗎？'">已經有帳號了嗎？</h2>
+			<h2 class="h2" data-for="pro">從規格書開始讀，或直接看程式</h2>
+			<div class="cta">
+				<a class="btn btn-primary btn-lg" th:href="@{/login}" data-for="public"><svg class="ic"><use href="#i-login"/></svg><th:block th:text="${demoUsername != null} ? '用展示帳號試用' : '登入'">登入</th:block></a>
+				<a class="btn btn-primary btn-lg" href="https://github.com/harry921921921-gif/stock-ledger" data-for="pro"><svg class="ic"><use href="#i-code"/></svg>看原始碼</a>
+			</div>
+			<p class="s muted" th:if="${demoUsername}">展示帳號 <b th:text="${demoUsername}">demo</b> ／ <b th:text="${demoPassword}">password</b>，資料每天 04:00 還原</p>
+		</div>
+	</section>
+</main>
+
+<footer class="s muted">
+	<span>台股資產帳本・個人作品</span>
+	<div class="links"><a href="https://github.com/harry921921921-gif/stock-ledger">GitHub</a><a href="#main">回到頂端</a></div>
+</footer>
+</body>
+</html>

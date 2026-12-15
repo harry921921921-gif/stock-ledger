@@ -5,11 +5,14 @@ import java.time.YearMonth;
 import jakarta.servlet.http.HttpSession;
 
 import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 
+import com.sideproject.stockledger.security.AppUserDetails;
+import com.sideproject.stockledger.security.DemoAccount;
 import com.sideproject.stockledger.service.AutoSplitService;
 import com.sideproject.stockledger.service.OnboardingService;
 import com.sideproject.stockledger.service.OverviewService;
@@ -21,16 +24,30 @@ public class HomeController {
 	private final OnboardingService onboarding;
 	private final AutoSplitService autoSplits;
 
-	public HomeController(OverviewService overview, OnboardingService onboarding, AutoSplitService autoSplits) {
+	private final DemoAccount demo;
+
+	public HomeController(OverviewService overview, OnboardingService onboarding, AutoSplitService autoSplits,
+			DemoAccount demo) {
 		this.autoSplits = autoSplits;
 		this.onboarding = onboarding;
 		this.overview = overview;
+		this.demo = demo;
 	}
 
-	/** 登入後的第一頁：總覽（spec 第 3 節第 1 頁），可以用 ?month=2026-09 切換淨資產變動的月份。 */
+	/**
+	 * 沒登入：首頁（spec 第 3 節「首頁」、DR-081），只有展示帳號的帳密從設定讀，其他文字寫在模板裡。
+	 * 有登入：總覽（spec 第 3 節第 1 頁），可以用 ?month=2026-09 切換淨資產變動的月份。
+	 */
 	@GetMapping("/")
 	public String home(@RequestParam(required = false) @DateTimeFormat(pattern = "yyyy-MM") YearMonth month,
-			HttpSession session, Model model) {
+			@AuthenticationPrincipal AppUserDetails user, HttpSession session, Model model) {
+		if (user == null) {
+			if (demo.enabled()) {
+				model.addAttribute("demoUsername", demo.username());
+				model.addAttribute("demoPassword", demo.password());
+			}
+			return "landing/index";
+		}
 		if (onboarding.shouldRedirectHome(session)) {
 			return "redirect:" + onboarding.urlOf(onboarding.currentStep());
 		}
