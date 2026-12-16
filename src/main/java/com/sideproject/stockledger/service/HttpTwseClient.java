@@ -51,6 +51,15 @@ public class HttpTwseClient implements TwseClient {
 			.body(String.class);
 	}
 
+	/** 證交所「每日收盤行情」帶日期（DR-083 開機補抓）：date=YYYYMMDD（2026-12-15 實測）。 */
+	@Override
+	public String dailyQuotesJson(LocalDate date) {
+		return siteClient.get()
+			.uri("/exchangeReport/MI_INDEX?response=json&date={date}&type=ALLBUT0999", date.format(DateTimeFormatter.BASIC_ISO_DATE))
+			.retrieve()
+			.body(String.class);
+	}
+
 	@Override
 	public String dividendNoticesJson() {
 		return get("/exchangeReport/TWT48U_ALL");
@@ -69,6 +78,19 @@ public class HttpTwseClient implements TwseClient {
 	@Override
 	public String tpexDailyQuotesJson() {
 		return tpexSiteClient.get().uri("/www/zh-tw/afterTrading/otc?type=EW&response=json").retrieve().body(String.class);
+	}
+
+	/**
+	 * 櫃買中心「上櫃股票每日收盤行情」帶日期（DR-083）：date=YYYY/MM/DD（2026-12-15 實測；YYYYMMDD 會被忽略、回今天，
+	 * 所以收盤價一律照回傳資料上的日期存）。
+	 */
+	@Override
+	public String tpexDailyQuotesJson(LocalDate date) {
+		String day = "%04d/%02d/%02d".formatted(date.getYear(), date.getMonthValue(), date.getDayOfMonth());
+		return tpexSiteClient.get()
+			.uri("/www/zh-tw/afterTrading/otc?type=EW&response=json&date={date}", day)
+			.retrieve()
+			.body(String.class);
 	}
 
 	@Override

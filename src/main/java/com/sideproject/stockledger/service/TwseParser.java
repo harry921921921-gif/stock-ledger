@@ -80,6 +80,24 @@ final class TwseParser {
 		return result;
 	}
 
+	/**
+	 * 帶日期查的每日收盤行情（DR-083 開機補抓）：查到國定假日，證交所 stat 回「很抱歉，沒有符合條件的資料!」（2026-12-15 實測），
+	 * 那天沒有收盤價、回空清單，不算錯誤；其他照 {@link #parseDailyQuotes}。
+	 */
+	static List<DailyQuote> parseDailyQuotesOn(String json) {
+		try {
+			JsonNode root = JSON.readTree(json);
+			String stat = root == null ? null : text(root, "stat");
+			if (stat != null && stat.contains("沒有符合條件的資料")) {
+				return List.of();
+			}
+		}
+		catch (JacksonException ex) {
+			throw new IllegalArgumentException("回應不是 JSON", ex);
+		}
+		return parseDailyQuotes(json);
+	}
+
 	/** STOCK_DAY（個股月資料）：stat 不是 OK 回空；收盤價（第 7 欄）不是數字的日子略過。 */
 	static List<DailyQuote> parseMonthlyQuotes(String code, String json) {
 		JsonNode root;

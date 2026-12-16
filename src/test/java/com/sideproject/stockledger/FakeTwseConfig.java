@@ -46,6 +46,21 @@ public class FakeTwseConfig {
 			return monthly;
 		}
 
+		// 開機補抓（DR-083）：帶日期的每日收盤行情；沒設定的日子回證交所「查不到」（國定假日）
+		public static final String TWSE_NO_DATA = "{\"stat\":\"很抱歉，沒有符合條件的資料!\"}";
+		public final java.util.Map<java.time.LocalDate, String> dailyByDate = new java.util.HashMap<>();
+		public final java.util.Map<java.time.LocalDate, RuntimeException> dailyFailureOn = new java.util.HashMap<>();
+		public final java.util.List<java.time.LocalDate> dailyRequests = new java.util.ArrayList<>();
+
+		@Override
+		public String dailyQuotesJson(java.time.LocalDate date) {
+			dailyRequests.add(date);
+			if (dailyFailureOn.containsKey(date)) {
+				throw dailyFailureOn.get(date);
+			}
+			return dailyByDate.getOrDefault(date, TWSE_NO_DATA);
+		}
+
 		@Override
 		public String dividendNoticesJson() {
 			if (failure != null) {
@@ -78,6 +93,20 @@ public class FakeTwseConfig {
 				throw tpexFailure;
 			}
 			return tpexDaily;
+		}
+
+		public final java.util.Map<java.time.LocalDate, String> tpexDailyByDate = new java.util.HashMap<>();
+		public final java.util.List<java.time.LocalDate> tpexDailyRequests = new java.util.ArrayList<>();
+
+		@Override
+		public String tpexDailyQuotesJson(java.time.LocalDate date) {
+			tpexDailyRequests.add(date);
+			if (tpexFailure != null) {
+				throw tpexFailure;
+			}
+			// 櫃買中心假日回空表（stat 還是 ok）
+			return tpexDailyByDate.getOrDefault(date,
+					"{\"tables\":[{\"data\":[]}],\"date\":\"" + date.format(java.time.format.DateTimeFormatter.BASIC_ISO_DATE) + "\",\"stat\":\"ok\"}");
 		}
 
 		@Override

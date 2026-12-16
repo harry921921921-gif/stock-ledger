@@ -12,6 +12,9 @@ public interface TwseClient {
 	/** 證交所網站「每日收盤行情」（MI_INDEX，全部不含權證）：最新一個交易日的上市收盤價，收盤後當天就有（DR-070，取代 OpenAPI STOCK_DAY_ALL）。 */
 	String dailyQuotesJson();
 
+	/** 同上，帶日期查過去某一天（date=YYYYMMDD）；國定假日回 stat「沒有符合條件的資料」（DR-083 開機補抓）。 */
+	String dailyQuotesJson(LocalDate date);
+
 	/** STOCK_DAY：某檔股票某個月每天的成交資訊（歷史收盤價）。 */
 	String monthlyQuotesJson(String code, YearMonth month);
 
@@ -23,6 +26,9 @@ public interface TwseClient {
 
 	/** 櫃買中心網站「上櫃股票每日收盤行情」（type=EW，不含權證）：今天的上櫃收盤價，收盤後當天就有（DR-070，取代 OpenAPI tpex_mainboard_daily_close_quotes）。 */
 	String tpexDailyQuotesJson();
+
+	/** 同上，帶日期查過去某一天（date=YYYY/MM/DD；格式不對會被忽略、回今天）；假日回空表（DR-083）。 */
+	String tpexDailyQuotesJson(LocalDate date);
 
 	/** 櫃買中心 tpex_exright_prepost：上櫃股票除權除息預告（DR-049）。 */
 	String tpexDividendNoticesJson();
