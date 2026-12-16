@@ -31,7 +31,11 @@ class RateKindTest {
 		assertThat(kindsWith(Scope.PERSONAL)).containsExactlyInAnyOrder(
 				RateKind.BROKERAGE_DISCOUNT,
 				RateKind.MIN_FEE_BOARD_LOT,
-				RateKind.MIN_FEE_ODD_LOT);
+				RateKind.MIN_FEE_ODD_LOT,
+				// 質押預設門檻（v1.35，DR-086：會變動的數字都要能在設定頁改）
+				RateKind.PLEDGE_WARN_DEFAULT,
+				RateKind.PLEDGE_CALL_DEFAULT,
+				RateKind.PLEDGE_TOPUP_DEFAULT);
 	}
 
 	@Test

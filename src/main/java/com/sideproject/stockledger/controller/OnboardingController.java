@@ -625,6 +625,7 @@ public class OnboardingController {
 		model.addAttribute("myAccounts", onboarding.myAccounts());
 		model.addAttribute("repaymentMethods", RepaymentMethod.values());
 		model.addAttribute("maxNewPledges", onboarding.maxNewPledges());
+		model.addAttribute("pledgeDefaults", onboarding.pledgeDefaults());
 		model.addAttribute("goUrl", LOANS_URL + "/go");
 		model.addAttribute("previewUrl", loanUrl(editingId) + "/preview");
 		if (!model.containsAttribute("confirm")) {

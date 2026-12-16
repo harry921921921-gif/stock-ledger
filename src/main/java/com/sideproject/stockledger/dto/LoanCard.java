@@ -25,6 +25,7 @@ import java.util.List;
  * @param maintenanceLevel   OK、WARN（低於提醒線）、CALL（低於追繳線）；沒有維持率為 null
  * @param warnPercent        提醒線（%）；信貸為 null
  * @param callPercent        追繳線（%）；信貸為 null
+ * @param topUpPercent       補繳目標（%，DR-084）；信貸為 null
  * @param repaymentLabel     還款方式（每月固定還款、到期一次還本金＋利息、每月繳息到期還本）
  * @param monthlyPayment     每月固定還款：目前的銀行每月扣款（舊借款是公式算的月付金）；其他方式為 null
  * @param dueDate            到期日；每月固定還款或沒填為 null
@@ -43,6 +44,7 @@ public record LoanCard(Long id, String name, String bank, String typeLabel, Stri
 		BigDecimal investReturnPercent,
 		String verdict, List<CollateralLine> collateral,
 		BigDecimal maintenancePercent, String maintenanceLevel, BigDecimal warnPercent, BigDecimal callPercent,
+		BigDecimal topUpPercent,
 		String repaymentLabel, BigDecimal monthlyPayment, LocalDate dueDate, Integer daysToDue, BigDecimal amountAtDue,
 		BigDecimal accruedInterest, boolean dueSoon, boolean collateralReleased, boolean settle) {
 

@@ -439,6 +439,11 @@ h3.sub { font-size: 13px; font-weight: 400; margin: 0 0 10px; }
 .call-details summary::-webkit-details-marker { display: none; }
 .call-details > div { margin-top: 8px; padding: 8px 12px; border: 1px solid #3A2210; background: var(--call-bg); font-size: 12px; }
 .call-details p { margin: 4px 0; }
+/* 追繳估算（DR-084）：兩個擇一的金額，左邊說明、右邊金額 */
+.call-details .topup { margin: 6px 0; padding: 4px 8px; border: 1px solid var(--line); }
+.call-details .topup-row { display: flex; justify-content: space-between; gap: 12px; }
+/* 質押股票表格：買進紀錄去哪裡找（DR-085） */
+.pledge-where ol { margin: 4px 0 4px 20px; padding: 0; }
 
 /* 半圓儀表（資金來源頁） */
 .gauge { display: flex; flex-wrap: wrap; gap: 18px 28px; align-items: center; }

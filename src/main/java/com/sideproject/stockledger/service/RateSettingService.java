@@ -128,6 +128,11 @@ public class RateSettingService {
 				&& (input.signum() <= 0 || input.compareTo(HUNDRED) > 0)) {
 			throw new RateValidationException("手續費折扣要大於 0、最多 100（例如 2.8 折填 28）");
 		}
+		if ((kind == RateKind.PLEDGE_WARN_DEFAULT || kind == RateKind.PLEDGE_CALL_DEFAULT
+				|| kind == RateKind.PLEDGE_TOPUP_DEFAULT)
+				&& (input.signum() <= 0 || input.compareTo(BigDecimal.valueOf(1000)) > 0)) {
+			throw new RateValidationException(kind.label() + "要大於 0%、最多 1000%（例如 166% 填 166）");
+		}
 		if (kind.unit() == RateKind.Unit.AMOUNT) {
 			if (input.signum() < 0 || input.stripTrailingZeros().scale() > 0) {
 				throw new RateValidationException(kind.label() + "要是 0 或正整數（元）");

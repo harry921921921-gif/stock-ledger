@@ -426,14 +426,18 @@ public class OnboardingService {
 	}
 
 	/** 「還沒記在系統裡的質押股票」最多幾列（到了就不顯示「＋ 再加一檔」）。 */
+	/** 設定頁的質押預設門檻（DR-086），借款步驟的門檻欄位 placeholder。 */
+	public LoanService.Thresholds pledgeDefaults() {
+		return loans.defaultThresholds(loans.today());
+	}
+
 	public int maxNewPledges() {
 		return LoanService.MAX_NEW_PLEDGES;
 	}
 
 	/**
-	 * 質押股票表格的「＋ 再加一檔」（add）、「拿掉」（remove，第 index 列）、「帶入收盤價」（prices）：
+	 * 質押股票表格的「＋ 再加一檔」（add）、「拿掉」（remove，第 index 列）：
 	 * 和資金來源頁同一個 {@link LoanService#changePledgeRows}，不檢查、不存。
-	 * 不加交易：帶入收盤價要連網路，不放在資料庫交易裡（理由見 {@link LoanService#fillPrices}）。
 	 */
 	public List<NewPledgeLine> changePledgeRows(List<NewPledgeLine> lines, String action, Integer index) {
 		return loans.changePledgeRows(lines, action, index);

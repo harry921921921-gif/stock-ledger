@@ -28,6 +28,12 @@ public enum RateKind {
 	LOAN_MONTHLY_PAYMENT("每月扣款金額", Scope.LOAN, Unit.AMOUNT),
 	MAINTENANCE_WARN("維持率提醒線", Scope.LOAN, Unit.RATIO),
 	MAINTENANCE_CALL("維持率追繳線", Scope.LOAN, Unit.RATIO),
+	/** 追繳後要補回的維持率（DR-084）。 */
+	MAINTENANCE_TOPUP("補繳目標", Scope.LOAN, Unit.RATIO),
+	/** 新增質押時的預設門檻（DR-086）：沒填就用這裡，每筆借款仍可各自改。 */
+	PLEDGE_WARN_DEFAULT("質押預設提醒線", Scope.PERSONAL, Unit.RATIO),
+	PLEDGE_CALL_DEFAULT("質押預設追繳線", Scope.PERSONAL, Unit.RATIO),
+	PLEDGE_TOPUP_DEFAULT("質押預設補繳目標", Scope.PERSONAL, Unit.RATIO),
 	/** 一天跌多少以上提醒可能是分割（DR-072）；系統門檻，所有人共用、使用者不能改。 */
 	SPLIT_ALERT_DROP("分割提醒跌幅門檻", Scope.LEGAL, Unit.RATIO);
 

@@ -90,9 +90,10 @@ public class LoanService {
 	private static final BigDecimal MAX_AMOUNT = new BigDecimal("1e12");
 	private static final BigDecimal MAX_RATE_PERCENT = new BigDecimal("30");
 	private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
-	/** 維持率門檻沒設定時（DR-007）：提醒線 150%、追繳線 130%。 */
-	private static final BigDecimal DEFAULT_WARN = new BigDecimal("150");
-	private static final BigDecimal DEFAULT_CALL = new BigDecimal("130");
+	/** 設定頁連預設列都沒有時的最後防線（V17 已寫入全域預設 150%、130%、166%，DR-086）。 */
+	private static final BigDecimal FALLBACK_WARN = new BigDecimal("150");
+	private static final BigDecimal FALLBACK_CALL = new BigDecimal("130");
+	private static final BigDecimal FALLBACK_TOPUP = new BigDecimal("166");
 	/** 到期前幾天開始提醒（spec 4.8a-5）。 */
 	static final int DUE_REMINDER_DAYS = 30;
 	private static final int MAX_NAME_LENGTH = 50;
@@ -124,15 +125,15 @@ public class LoanService {
 	private final PledgeCollateralRepository collaterals;
 	private final CashMovementRevisionRepository revisions;
 	private final PledgeStatusService pledgeStatus;
-	private final MarketDataService marketData;
+	private final RateSettingService rateSettings;
 
 	public LoanService(LoanRepository loans, RateSettingRepository rates, CashAccountRepository accounts,
 			CashMovementRepository movements, LoanFactsReader facts, LoanPostingService posting,
 			CashMovementService cashMovements, MoneyFormatter money, CurrentUser currentUser, Clock clock,
 			TradeService tradeService, StockRepository stocks, PledgeCollateralRepository collaterals,
 			CashMovementRevisionRepository revisions, NoticeService noticeService, PledgeStatusService pledgeStatus,
-			MarketDataService marketData) {
-		this.marketData = marketData;
+			RateSettingService rateSettings) {
+		this.rateSettings = rateSettings;
 		this.pledgeStatus = pledgeStatus;
 		this.noticeService = noticeService;
 		this.revisions = revisions;
@@ -210,9 +211,12 @@ public class LoanService {
 				.map(PledgeCollateral::getShares).orElse(0L);
 			setCollateral(loan.getId(), code, picked + shares);
 		});
-		if (form.type() == LoanType.PLEDGE && (form.warnPercent() != null || form.callPercent() != null)) {
-			setThresholds(loan.getId(), form.warnPercent() == null ? DEFAULT_WARN : form.warnPercent(),
-					form.callPercent() == null ? DEFAULT_CALL : form.callPercent());
+		if (form.type() == LoanType.PLEDGE) {
+			// 新增時就存下當時的預設值（DR-086）：之後在設定頁改預設，只影響之後新增的質押
+			Thresholds d = defaultThresholds(today());
+			setThresholds(loan.getId(), form.warnPercent() == null ? d.warnPercent() : form.warnPercent(),
+					form.callPercent() == null ? d.callPercent() : form.callPercent(),
+					form.topUpPercent() == null ? d.topUpPercent() : form.topUpPercent());
 		}
 		alignRemaining(loan, form.bankRemaining());
 		return loan;
@@ -303,7 +307,8 @@ public class LoanService {
 		return new LoanForm(f.name(), f.type(), f.bank(), f.origin(), f.originalAmount(), f.startDate(),
 				f.startPrincipal(), f.annualRatePercent(), disburse, f.payAccountId(), payDay, f.remainingPeriods(), first,
 				f.dueDate(), f.repaymentMethod(), f.monthlyPayment(), f.fee(), f.collateral(), f.warnPercent(),
-				f.callPercent(), f.newPledges(), method == RepaymentMethod.MONTHLY_FIXED ? f.bankRemaining() : null);
+				f.callPercent(), f.newPledges(), method == RepaymentMethod.MONTHLY_FIXED ? f.bankRemaining() : null,
+				f.topUpPercent());
 	}
 
 	/**
@@ -348,80 +353,50 @@ public class LoanService {
 
 	private static final long MAX_PLEDGE_SHARES = 1_000_000_000_000L;
 
-	static final String NO_CLOSE_NOTE = "那天沒有收盤價（休市或還沒有資料），請自己填";
-
-	/** 收盤價從哪裡來：上櫃是櫃買中心，其他是證交所（DR-049）。 */
-	private String priceSource(String code) {
-		return stocks.findByCode(code).map(s -> s.getMarket() == StockMarket.TPEX).orElse(false) ? "櫃買中心" : "證交所";
-	}
-
 	private static List<NewPledgeLine> filledPledges(LoanForm form) {
 		return form.newPledges().stream().filter(Objects::nonNull).filter(NewPledgeLine::filled).toList();
 	}
 
 	/**
-	 * 每一列的檢查（create 與 validate 共用，訊息沿用股票頁）：代號是系統裡的股票、股數正整數、有質押日期、價格大於 0。
+	 * 每一列的檢查（create 與 validate 共用，訊息沿用股票頁）：代號是系統裡的股票、股數正整數、有買進日期、買進價格大於 0（DR-085）。
 	 * 只要求輸入正確：這檔已經有交易、或同一檔填好幾列都照記（記的是過去的狀態，同一檔可以分批質押，DR-055）。
 	 */
 	private void checkNewPledges(List<NewPledgeLine> lines) {
 		if (lines.size() > MAX_NEW_PLEDGES) {
 			throw new LoanValidationException("還沒記在系統裡的質押股票最多 " + MAX_NEW_PLEDGES + " 列");
 		}
-		for (NewPledgeLine line : lines) {
+		for (int i = 0; i < lines.size(); i++) {
+			NewPledgeLine line = lines.get(i);
+			String row = "第 " + (i + 1) + " 列：";
 			if (line.stockCode() == null) {
-				throw new LoanValidationException("請輸入股票代號");
+				throw new LoanValidationException(row + "請輸入股票代號");
 			}
 			stocks.findByCode(line.stockCode())
-				.orElseThrow(() -> new LoanValidationException("找不到這個上市或上櫃股票代號：" + line.stockCode()));
+				.orElseThrow(() -> new LoanValidationException(row + "找不到這個上市或上櫃股票代號：" + line.stockCode()));
 			if (line.shares() == null || line.shares() <= 0 || line.shares() > MAX_PLEDGE_SHARES) {
-				throw new LoanValidationException("請輸入股數（正整數）");
+				throw new LoanValidationException(row + "請輸入股數（正整數）");
 			}
 			if (line.date() == null) {
-				throw new LoanValidationException("請選擇質押日期");
+				throw new LoanValidationException(row + "請選擇買進日期");
 			}
 			if (line.date().isAfter(today())) {
-				throw new LoanValidationException("質押日期不能晚於今天");
+				throw new LoanValidationException(row + "買進日期不能晚於今天");
 			}
 			if (line.date().isBefore(MIN_DATE)) {
-				throw new LoanValidationException("質押日期要在 2000-01-01 之後");
+				throw new LoanValidationException(row + "買進日期要在 2000-01-01 之後");
 			}
+			// 一定要照買進紀錄填，不能用收盤價代替（DR-085）
 			if (line.price() == null || line.price().signum() <= 0) {
-				throw new LoanValidationException("請輸入價格");
+				throw new LoanValidationException(row + "請照買進紀錄填買進價格（不能空白）");
 			}
 			if (line.price().stripTrailingZeros().scale() > 4) {
-				throw new LoanValidationException("價格小數最多 4 位");
+				throw new LoanValidationException(row + "價格小數最多 4 位");
 			}
 		}
 	}
 
 	/**
-	 * 價格空白、代號與日期都有的列：帶入證交所那天的收盤價並註明來源；抓不到就留空、請使用者自己填
-	 * （不可猜數字）。其他列原樣回傳。不寫借款、不檢查；故意不加 @Transactional：抓價要連網路，
-	 * 不放在資料庫交易裡（{@link MarketDataService#closeOn} 自己用獨立交易存價格）。
-	 */
-	public List<NewPledgeLine> fillPrices(List<NewPledgeLine> lines) {
-		// 同一檔、同一個月只問證交所一次（多列同月的假日不重抓）
-		Set<String> fetchedMonths = new HashSet<>();
-		List<NewPledgeLine> result = new ArrayList<>();
-		for (NewPledgeLine line : lines) {
-			// 日期晚於今天或早於 2000-01-01：存檔時會被擋下，不必去問證交所（也不留抓價紀錄）
-			if (line == null || line.price() != null || line.stockCode() == null || line.date() == null
-					|| line.date().isAfter(today()) || line.date().isBefore(MIN_DATE)) {
-				result.add(line == null ? NewPledgeLine.blank() : line);
-				continue;
-			}
-			// 資料庫存的是 4 位小數（75.1500）：去掉多餘的 0 再放回欄位，和使用者自己打的一樣
-			Optional<BigDecimal> close = marketData.closeOn(line.stockCode(), line.date(), fetchedMonths)
-				.map(p -> p.stripTrailingZeros().scale() < 0 ? p.setScale(0, RoundingMode.UNNECESSARY)
-						: p.stripTrailingZeros());
-			result.add(new NewPledgeLine(line.stockCode(), line.shares(), line.date(), close.orElse(null),
-					close.isPresent() ? priceSource(line.stockCode()) + " " + line.date() + " 收盤價" : NO_CLOSE_NOTE));
-		}
-		return result;
-	}
-
-	/**
-	 * 表單上「＋ 再加一檔」（add）、「拿掉」（remove，第 index 列）、「帶入收盤價」（prices）：改好清單再畫回表單，
+	 * 表單上「＋ 再加一檔」（add）、「拿掉」（remove，第 index 列）：改好清單再畫回表單（「帶入收盤價」v1.35 拿掉，DR-085），
 	 * 不檢查、不存。最多 {@link #MAX_NEW_PLEDGES} 列；index 不對或不認得的動作就原樣回傳。
 	 */
 	public List<NewPledgeLine> changePledgeRows(List<NewPledgeLine> lines, String action, Integer index) {
@@ -437,9 +412,6 @@ public class LoanService {
 				if (index != null && index >= 0 && index < rows.size()) {
 					rows.remove(index.intValue());
 				}
-			}
-			case "prices" -> {
-				return fillPrices(rows);
 			}
 			default -> {
 			}
@@ -1119,7 +1091,7 @@ public class LoanService {
 		return new LoanForm(f.name(), f.type(), f.bank(), f.origin(), f.originalAmount(), f.startDate(),
 				f.startPrincipal(), f.annualRatePercent(), f.disburseAccountId(), f.payAccountId(), f.payDay(),
 				f.remainingPeriods(), f.firstPeriod(), due, f.repaymentMethod(), f.monthlyPayment(), f.fee(),
-				f.collateral(), f.warnPercent(), f.callPercent(), f.newPledges());
+				f.collateral(), f.warnPercent(), f.callPercent(), f.newPledges(), null, f.topUpPercent());
 	}
 
 	/** 股價顯示：去掉多餘的小數 0（76.0000 → 76）。 */
@@ -1240,42 +1212,61 @@ public class LoanService {
 		return pledgeStatus.pledgedSharesByStockOtherThan(loan.getId());
 	}
 
-	/** 設定這筆質押的維持率提醒線與追繳線（%），從今天起生效（spec 5.5、DR-007；沒設定時 150%、130%）。 */
+	/** 設定這筆質押的維持率提醒線與追繳線（%），補繳目標不變（spec 5.5、DR-007）。 */
 	@Transactional
 	public void setThresholds(Long id, BigDecimal warnPercent, BigDecimal callPercent) {
+		setThresholds(id, warnPercent, callPercent, thresholds(find(id), today()).topUpPercent());
+	}
+
+	/** 設定這筆質押的提醒線、追繳線與補繳目標（%），從今天起生效（spec 5.5、DR-007、DR-084）。 */
+	@Transactional
+	public void setThresholds(Long id, BigDecimal warnPercent, BigDecimal callPercent, BigDecimal topUpPercent) {
 		Loan loan = findForUpdate(id);
-		checkThresholds(loan, warnPercent, callPercent);
+		checkThresholds(loan, warnPercent, callPercent, topUpPercent);
 		LocalDate effective = today().isBefore(loan.getStartDate()) ? loan.getStartDate() : today();
 		LocalDateTime now = LocalDateTime.now(clock);
 		rates.save(RateSetting.loanThreshold(currentUser.id(), loan.getId(), RateKind.MAINTENANCE_WARN,
 				warnPercent.divide(HUNDRED, 10, RoundingMode.HALF_UP), effective, now));
 		rates.save(RateSetting.loanThreshold(currentUser.id(), loan.getId(), RateKind.MAINTENANCE_CALL,
 				callPercent.divide(HUNDRED, 10, RoundingMode.HALF_UP), effective, now));
+		rates.save(RateSetting.loanThreshold(currentUser.id(), loan.getId(), RateKind.MAINTENANCE_TOPUP,
+				topUpPercent.divide(HUNDRED, 10, RoundingMode.HALF_UP), effective, now));
 	}
 
 	/** 只檢查、不存（引導擔保頁的預覽）：和 {@link #setThresholds} 同一段檢查，訊息一樣。 */
 	@Transactional(readOnly = true)
 	public void validateThresholds(Long id, BigDecimal warnPercent, BigDecimal callPercent) {
-		checkThresholds(findActive(id), warnPercent, callPercent);
+		Loan loan = findActive(id);
+		checkThresholds(loan, warnPercent, callPercent, thresholds(loan, today()).topUpPercent());
 	}
 
-	private static void checkThresholds(Loan loan, BigDecimal warnPercent, BigDecimal callPercent) {
+	private static void checkThresholds(Loan loan, BigDecimal warnPercent, BigDecimal callPercent,
+			BigDecimal topUpPercent) {
 		if (loan.getType() != LoanType.PLEDGE) {
 			throw new LoanValidationException("只有質押有維持率");
 		}
-		if (warnPercent == null || callPercent == null) {
-			throw new LoanValidationException("請輸入提醒線與追繳線");
+		checkThresholdValues(warnPercent, callPercent, topUpPercent);
+	}
+
+	/** 新增借款與修改門檻共用的檢查。 */
+	static void checkThresholdValues(BigDecimal warnPercent, BigDecimal callPercent, BigDecimal topUpPercent) {
+		if (warnPercent == null || callPercent == null || topUpPercent == null) {
+			throw new LoanValidationException("請輸入提醒線、追繳線與補繳目標");
 		}
-		if (callPercent.signum() <= 0 || warnPercent.compareTo(new BigDecimal("1000")) > 0) {
+		BigDecimal max = new BigDecimal("1000");
+		if (callPercent.signum() <= 0 || warnPercent.compareTo(max) > 0 || topUpPercent.compareTo(max) > 0) {
 			throw new LoanValidationException("門檻要在 0% 到 1000% 之間");
 		}
 		if (warnPercent.compareTo(callPercent) <= 0) {
 			throw new LoanValidationException("提醒線要高於追繳線");
 		}
+		if (topUpPercent.compareTo(callPercent) <= 0) {
+			throw new LoanValidationException("補繳目標要高於追繳線");
+		}
 	}
 
-	/** 一筆質押目前生效的維持率提醒線與追繳線（%）；沒設定時是預設的 150%、130%。 */
-	public record Thresholds(BigDecimal warnPercent, BigDecimal callPercent) {
+	/** 一筆質押目前生效的提醒線、追繳線與補繳目標（%）；沒有這筆自己的版本時用設定頁的預設值（DR-086）。 */
+	public record Thresholds(BigDecimal warnPercent, BigDecimal callPercent, BigDecimal topUpPercent) {
 	}
 
 	/** 這筆質押今天生效的門檻（撥款日在未來就用撥款日那天），和資金來源頁顯示的一樣。別人的借款 → 404。 */
@@ -1284,10 +1275,24 @@ public class LoanService {
 		return thresholds(find(id), today());
 	}
 
+	/** 設定頁的質押預設門檻（DR-086），新增質押的表單用來當 placeholder 與沒填時的值。 */
+	@Transactional(readOnly = true)
+	public Thresholds defaultThresholds(LocalDate on) {
+		return new Thresholds(defaultPercent(RateKind.PLEDGE_WARN_DEFAULT, on, FALLBACK_WARN),
+				defaultPercent(RateKind.PLEDGE_CALL_DEFAULT, on, FALLBACK_CALL),
+				defaultPercent(RateKind.PLEDGE_TOPUP_DEFAULT, on, FALLBACK_TOPUP));
+	}
+
+	private BigDecimal defaultPercent(RateKind kind, LocalDate on, BigDecimal fallback) {
+		return percentOrDefault(rateSettings.findEffective(kind, on), fallback);
+	}
+
 	private Thresholds thresholds(Loan loan, LocalDate today) {
 		LocalDate on = today.isBefore(loan.getStartDate()) ? loan.getStartDate() : today;
-		return new Thresholds(percentOrDefault(threshold(loan, RateKind.MAINTENANCE_WARN, on), DEFAULT_WARN),
-				percentOrDefault(threshold(loan, RateKind.MAINTENANCE_CALL, on), DEFAULT_CALL));
+		Thresholds d = defaultThresholds(on);
+		return new Thresholds(percentOrDefault(threshold(loan, RateKind.MAINTENANCE_WARN, on), d.warnPercent()),
+				percentOrDefault(threshold(loan, RateKind.MAINTENANCE_CALL, on), d.callPercent()),
+				percentOrDefault(threshold(loan, RateKind.MAINTENANCE_TOPUP, on), d.topUpPercent()));
 	}
 
 	/** 只讀不鎖的 {@link #findForUpdate}：別人的 → 404，已作廢 → 和存檔一樣的訊息。 */
@@ -1388,6 +1393,7 @@ public class LoanService {
 		BigDecimal principal = BigDecimal.ZERO;
 		BigDecimal warn = BigDecimal.ZERO;
 		BigDecimal call = BigDecimal.ZERO;
+		BigDecimal topUp = BigDecimal.ZERO;
 		for (LoanCard c : pledges) {
 			for (CollateralLine line : c.collateral()) {
 				if (line.marketValue() != null) {
@@ -1397,6 +1403,7 @@ public class LoanService {
 			principal = principal.add(c.remaining());
 			warn = warn.max(c.warnPercent());
 			call = call.max(c.callPercent());
+			topUp = topUp.max(c.topUpPercent());
 		}
 		BigDecimal percent = AccountMaintenanceCalculator.percent(value, principal).orElse(null);
 		if (percent == null) {
@@ -1406,7 +1413,9 @@ public class LoanService {
 		BigDecimal warnLine = ChartScaleCalculator.trackPercent(warn);
 		BigDecimal callLine = ChartScaleCalculator.trackPercent(call);
 		return new AccountMaintenance(pledges.size(), value, principal, percent,
-				StockMetricsCalculator.level(percent, warn, call).name(), warn, call,
+				StockMetricsCalculator.level(percent, warn, call).name(), warn, call, topUp,
+				AccountMaintenanceCalculator.repayToReach(value, principal, topUp).orElse(null),
+				AccountMaintenanceCalculator.collateralToReach(value, principal, topUp).orElse(null),
 				AccountMaintenanceCalculator.uniformDropPercent(value, principal, warn).orElse(null),
 				AccountMaintenanceCalculator.uniformDropPercent(value, principal, call).orElse(null),
 				marker, warnLine, callLine, warnLine.subtract(callLine).max(BigDecimal.ZERO),
@@ -1500,10 +1509,12 @@ public class LoanService {
 		String level = null;
 		BigDecimal warn = null;
 		BigDecimal call = null;
+		BigDecimal topUp = null;
 		if (loan.getType() == LoanType.PLEDGE) {
 			Thresholds t = thresholds(loan, today);
 			warn = t.warnPercent();
 			call = t.callPercent();
+			topUp = t.topUpPercent();
 			BigDecimal collateralValue = BigDecimal.ZERO;
 			boolean priced = false;
 			for (PledgeCollateral c : sc.collateralByLoan().getOrDefault(loan.getId(), List.of())) {
@@ -1527,7 +1538,7 @@ public class LoanService {
 				monthInterest.setScale(0, RoundingMode.HALF_UP), whole(paidInterest), whole(undeployed), nextDue,
 				nextAmount, periodsLeft, accountNames.getOrDefault(loan.getPayAccountId(), "—"), paidOff, deployedIn,
 				sc.purchases().getOrDefault(loan.getId(), List.of()),
-				whole(netGain), whole(investGain), investReturn, verdict, collateral, maintenance, level, warn, call,
+				whole(netGain), whole(investGain), investReturn, verdict, collateral, maintenance, level, warn, call, topUp,
 				loan.getRepaymentMethod().label(), monthlyPayment, dueDate, daysToDue, amountAtDue, accrued, dueSoon,
 				loan.getType() == LoanType.PLEDGE && paidOff, settleable(loan) && !paidOff);
 	}

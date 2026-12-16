@@ -44,4 +44,40 @@ class AccountMaintenanceCalculatorTest {
 		assertThat(AccountMaintenanceCalculator.uniformDropPercent(BigDecimal.ZERO, bd("629000"), bd("130"))).isEmpty();
 	}
 
+	/**
+	 * 追繳估算（DR-084）：補回補繳目標 T 要還多少（P − V ÷ T）或多押多少市值（T × P − V），無條件進位到元。
+	 * 900,000 ÷ 629,000 ＝ 143.08%，補回 166%：還 86,831.33 → 86,832；多押 1,044,140 − 900,000 ＝ 144,140。
+	 */
+	@Test
+	void topUpToTarget() {
+		assertThat(AccountMaintenanceCalculator.repayToReach(bd("900000"), bd("629000"), bd("166")))
+			.contains(bd("86832"));
+		assertThat(AccountMaintenanceCalculator.collateralToReach(bd("900000"), bd("629000"), bd("166")))
+			.contains(bd("144140"));
+	}
+
+	/** 已經高於補繳目標：不用補，回 0。 */
+	@Test
+	void aboveTargetNeedsNothing() {
+		assertThat(AccountMaintenanceCalculator.repayToReach(bd("1100000"), bd("629000"), bd("166")))
+			.contains(BigDecimal.ZERO);
+		assertThat(AccountMaintenanceCalculator.collateralToReach(bd("1100000"), bd("629000"), bd("166")))
+			.contains(BigDecimal.ZERO);
+	}
+
+	/** 擔保市值 0：要全部還清，或押滿 T × P。 */
+	@Test
+	void noCollateralMeansRepayAll() {
+		assertThat(AccountMaintenanceCalculator.repayToReach(BigDecimal.ZERO, bd("629000"), bd("166")))
+			.contains(bd("629000"));
+		assertThat(AccountMaintenanceCalculator.collateralToReach(BigDecimal.ZERO, bd("629000"), bd("166")))
+			.contains(bd("1044140"));
+	}
+
+	@Test
+	void noPrincipalHasNoTopUp() {
+		assertThat(AccountMaintenanceCalculator.repayToReach(bd("900000"), BigDecimal.ZERO, bd("166"))).isEmpty();
+		assertThat(AccountMaintenanceCalculator.collateralToReach(bd("900000"), BigDecimal.ZERO, bd("166"))).isEmpty();
+	}
+
 }

@@ -9,6 +9,7 @@ import java.util.Optional;
  * <ul>
  * <li>整戶維持率 ＝ 擔保市值合計 ÷ 借款本金合計 × 100（到 0.01%、HALF_UP，同 spec 5.5）</li>
  * <li>全部一起跌 d ＝ 1 − 門檻 × 本金 ÷ 擔保市值（到 0.01%、無條件捨去：往保守方向估）</li>
+ * <li>追繳估算：還款 ＝ P − V ÷ T、多押市值 ＝ T × P − V（無條件進位到元，DR-084）</li>
  * </ul>
  */
 public final class AccountMaintenanceCalculator {
@@ -38,6 +39,35 @@ public final class AccountMaintenanceCalculator {
 			.multiply(HUNDRED)
 			.setScale(2, RoundingMode.DOWN);
 		return drop.signum() < 0 ? Optional.empty() : Optional.of(drop);
+	}
+	/**
+	 * 追繳估算（DR-084）：要還多少本金，整戶才會回到 targetPercent。還款 ＝ P − V ÷ T，無條件進位到元（寧可多補）；
+	 * 已經高於目標回 0；本金 ≤ 0 時為空。
+	 */
+	public static Optional<BigDecimal> repayToReach(BigDecimal collateralValue, BigDecimal principal,
+			BigDecimal targetPercent) {
+		if (principal.signum() <= 0) {
+			return Optional.empty();
+		}
+		BigDecimal allowed = collateralValue.multiply(HUNDRED).divide(targetPercent, SCALE, RoundingMode.HALF_UP);
+		return Optional.of(atLeastZero(principal.subtract(allowed)));
+	}
+
+	/**
+	 * 追繳估算（DR-084）：要多押多少市值的股票，整戶才會回到 targetPercent。多押 ＝ T × P − V，無條件進位到元；
+	 * 已經高於目標回 0；本金 ≤ 0 時為空。
+	 */
+	public static Optional<BigDecimal> collateralToReach(BigDecimal collateralValue, BigDecimal principal,
+			BigDecimal targetPercent) {
+		if (principal.signum() <= 0) {
+			return Optional.empty();
+		}
+		BigDecimal needed = targetPercent.multiply(principal).divide(HUNDRED, SCALE, RoundingMode.HALF_UP);
+		return Optional.of(atLeastZero(needed.subtract(collateralValue)));
+	}
+
+	private static BigDecimal atLeastZero(BigDecimal amount) {
+		return amount.signum() <= 0 ? BigDecimal.ZERO : amount.setScale(0, RoundingMode.UP);
 	}
 
 }

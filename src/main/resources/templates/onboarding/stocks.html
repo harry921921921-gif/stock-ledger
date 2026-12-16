@@ -91,9 +91,9 @@
 					</div>
 
 					<label for="price"><span data-show-source="type" data-show-for="BUY">成交價</span><span
-							data-show-source="type" data-show-for="OPENING">平均成本（含手續費，不記得填大概的）</span></label>
+							data-show-source="type" data-show-for="OPENING">平均成本（含手續費，照庫存頁的成本均價）</span></label>
 					<input id="price" type="text" inputmode="decimal" th:field="*{price}" placeholder="例如 73.5">
-					<p class="hint muted" data-show-source="type" data-show-for="OPENING">券商 App 的庫存頁有「成本均價」；查不到就填今天的收盤價，報酬率會從今天開始算。</p>
+					<p class="hint muted" data-show-source="type" data-show-for="OPENING">照券商 App 庫存頁的「成本均價」填（沒質押的股票都看得到）；不要填收盤價，否則看不到你真正賺了多少。</p>
 
 					<div data-show-source="type" data-show-for="BUY">
 						<label for="accountId" th:if="${accountNote == null}">從哪個交割戶扣款</label>

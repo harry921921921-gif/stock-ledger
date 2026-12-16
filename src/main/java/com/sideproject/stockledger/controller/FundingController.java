@@ -84,6 +84,12 @@ public class FundingController {
 		return trades.holdingValues();
 	}
 
+	/** 設定頁的質押預設門檻（DR-086）：新增借款的提醒線、追繳線、補繳目標欄位的 placeholder。 */
+	@ModelAttribute("pledgeDefaults")
+	public LoanService.Thresholds pledgeDefaults() {
+		return loans.defaultThresholds(loans.today());
+	}
+
 	/** 「還沒記在系統裡的質押股票」最多幾列（到了就不顯示「＋ 再加一檔」）。 */
 	@ModelAttribute("maxNewPledges")
 	public int maxNewPledges() {
@@ -133,7 +139,7 @@ public class FundingController {
 		return new LoanForm(f.name(), f.type(), f.bank(), f.origin(), f.originalAmount(), f.startDate(),
 				f.startPrincipal(), f.annualRatePercent(), f.disburseAccountId(), f.payAccountId(), f.payDay(),
 				f.remainingPeriods(), f.firstPeriod(), f.dueDate(), f.repaymentMethod(), f.monthlyPayment(), f.fee(),
-				f.collateral(), f.warnPercent(), f.callPercent(), rows);
+				f.collateral(), f.warnPercent(), f.callPercent(), rows, null, f.topUpPercent());
 	}
 
 	@PostMapping("/funding/new")
@@ -302,11 +308,19 @@ public class FundingController {
 
 	@PostMapping("/funding/{id}/thresholds")
 	public String setThresholds(@PathVariable Long id, @RequestParam(required = false) BigDecimal warnPercent,
-			@RequestParam(required = false) BigDecimal callPercent, RedirectAttributes redirect) {
+			@RequestParam(required = false) BigDecimal callPercent,
+			@RequestParam(required = false) BigDecimal topUpPercent, RedirectAttributes redirect) {
 		Loan loan = loans.find(id);
 		try {
-			loans.setThresholds(id, warnPercent, callPercent);
-			redirect.addFlashAttribute("message", "已更新「" + loan.getName() + "」的維持率提醒線與追繳線");
+			if (topUpPercent == null) {
+				loans.setThresholds(id, warnPercent, callPercent);
+			}
+			else {
+				loans.setThresholds(id, warnPercent, callPercent, topUpPercent);
+			}
+			// 沒送補繳目標（舊的表單）只改了兩條線，訊息照舊
+			redirect.addFlashAttribute("message", "已更新「" + loan.getName() + "」的"
+					+ (topUpPercent == null ? "維持率提醒線與追繳線" : "提醒線、追繳線與補繳目標"));
 		}
 		catch (LoanValidationException ex) {
 			redirect.addFlashAttribute("message", ex.getMessage());
@@ -470,7 +484,7 @@ public class FundingController {
 		return new LoanForm(f.name(), type, f.bank(), f.origin(), f.originalAmount(), f.startDate(), f.startPrincipal(),
 				f.annualRatePercent(), f.disburseAccountId(), f.payAccountId(), f.payDay(), f.remainingPeriods(),
 				f.firstPeriod(), f.dueDate(), f.repaymentMethod(), f.monthlyPayment(), f.fee(), f.collateral(),
-				f.warnPercent(), f.callPercent(), f.newPledges());
+				f.warnPercent(), f.callPercent(), f.newPledges(), null, f.topUpPercent());
 	}
 
 }

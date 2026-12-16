@@ -7,12 +7,13 @@ import org.springframework.format.annotation.DateTimeFormat;
 
 /**
  * 新增股票質押時，一檔「還沒記在系統裡的質押股票」（設計文件 2026-11-04-pledged-stocks 4.1、6）。
- * 存檔時記成期初持股（日期＝質押日期、平均成本＝價格、不扣任何帳戶的錢），並設成這筆借款的擔保股數。
+ * 照買進紀錄一筆買進一列（DR-085）。存檔時記成期初持股（日期＝買進日期、平均成本＝買進價格、不扣任何帳戶的錢），
+ * 並設成這筆借款的擔保股數。
  * 代號、股數、價格都空白的列略過（畫面上多出來的空列）。
  *
- * @param date      質押日期
- * @param price     每股價格（期初持股的平均成本）；預設那天收盤價，可改
- * @param priceNote 價格旁的說明，由 LoanService.fillPrices 填（例如「證交所 2026-07-28 收盤價」）；畫面不送回
+ * @param date      買進日期（v1.35 以前是質押日期）
+ * @param price     買進價格（每股，含手續費；期初持股的平均成本），必填，不帶收盤價（DR-085）
+ * @param priceNote 價格旁的說明；v1.35 拿掉「帶入收盤價」後沒有地方會填（保留欄位，之後清理）
  */
 public record NewPledgeLine(
 		String stockCode,
