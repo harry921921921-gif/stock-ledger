@@ -146,10 +146,23 @@ public class OnboardingService {
 	 */
 	@Transactional(readOnly = true)
 	public List<DoneCheck> doneChecks() {
+		return checks(false);
+	}
+
+	/**
+	 * 設定頁「我的期初資料」（G4，DR-089）：和完成頁同一張對帳表，但引導完成後引導的網址就進不去了，所以連結改成一般頁面。
+	 */
+	@Transactional(readOnly = true)
+	public List<DoneCheck> openingChecks() {
+		return checks(true);
+	}
+
+	private List<DoneCheck> checks(boolean regularPages) {
 		List<DoneCheck> out = new ArrayList<>();
 		for (CashAccount a : accounts.listMine()) {
 			out.add(new DoneCheck("帳戶", a.getName(), "今天餘額 " + money.plain(totalAssets.systemBalance(a.getId())),
-					List.of(new DoneCheck.Link("去改", "/welcome/accounts/" + a.getId() + "/edit"))));
+					List.of(regularPages ? new DoneCheck.Link("去總資產頁改", "/assets")
+							: new DoneCheck.Link("去改", "/welcome/accounts/" + a.getId() + "/edit"))));
 		}
 		Map<String, Long> pledgedByCode = new LinkedHashMap<>();
 		for (LoanCard c : loans.fundingView().loans()) {
@@ -163,7 +176,8 @@ public class OnboardingService {
 			if (c.dueDate() != null) {
 				value.append("　到期 ").append(c.dueDate());
 			}
-			List<DoneCheck.Link> links = new ArrayList<>(List.of(new DoneCheck.Link("去改", "/welcome/loans/" + c.id() + "/edit")));
+			List<DoneCheck.Link> links = new ArrayList<>(regularPages ? List.of()
+					: List.of(new DoneCheck.Link("去改", "/welcome/loans/" + c.id() + "/edit")));
 			if (c.pledge()) {
 				value.append("　").append(c.collateral().isEmpty() ? "還沒設定擔保" : "擔保 " + c.collateral()
 					.stream()
@@ -173,10 +187,15 @@ public class OnboardingService {
 					value.append("　維持率 ").append(c.maintenancePercent().toPlainString()).append("%");
 				}
 				// 引導沒有擔保這一步了（DR-063）：擔保股數到資金來源頁那張借款卡片改
-				links.add(new DoneCheck.Link("改擔保", "/funding#loan-" + c.id()));
+				if (!regularPages) {
+					links.add(new DoneCheck.Link("改擔保", "/funding#loan-" + c.id()));
+				}
 				if (!c.collateralReleased()) {
 					c.collateral().forEach(l -> pledgedByCode.merge(l.code(), l.shares(), Long::sum));
 				}
+			}
+			if (regularPages) {
+				links.add(new DoneCheck.Link("去資金來源頁改", "/funding#loan-" + c.id()));
 			}
 			out.add(new DoneCheck("借款", c.name(), value.toString(), links));
 		}
@@ -184,7 +203,7 @@ public class OnboardingService {
 			long pledged = pledgedByCode.getOrDefault(h.code(), 0L);
 			out.add(new DoneCheck("股票", h.label(), "共 " + money.plain(BigDecimal.valueOf(h.shares())) + " 股"
 					+ (pledged > 0 ? "（其中質押 " + money.plain(BigDecimal.valueOf(pledged)) + " 股）" : ""),
-					List.of(new DoneCheck.Link("去改", "/welcome/stocks"))));
+					List.of(regularPages ? new DoneCheck.Link("去股票頁改", "/stocks") : new DoneCheck.Link("去改", "/welcome/stocks"))));
 		});
 		return out;
 	}

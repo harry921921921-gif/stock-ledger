@@ -62,4 +62,11 @@ public class HomeController {
 		return "settings/index";
 	}
 
+	/** 設定頁「我的期初資料」（G4，DR-089）：引導完成頁那張對帳表，連到一般頁面修改。 */
+	@GetMapping("/settings/opening")
+	public String opening(Model model) {
+		model.addAttribute("checks", onboarding.openingChecks());
+		return "settings/opening";
+	}
+
 }

@@ -589,6 +589,26 @@ class OnboardingServiceTest {
 	}
 
 
+	/**
+	 * 設定頁「我的期初資料」（G4，DR-089）：引導完成後也看得到同一張對帳表，連結改成一般頁面
+	 * （引導的網址完成後就進不去了）。
+	 */
+	@Test
+	void openingChecksLinkToRegularPages() {
+		Pledged p = pledgedWithStocks();
+		loans.setCollateral(p.loan(), "0050", 2000L);
+
+		List<DoneCheck> rows = service.openingChecks();
+
+		assertThat(rows).filteredOn(c -> c.group().equals("帳戶")).allSatisfy(
+				c -> assertThat(c.links()).containsExactly(new DoneCheck.Link("去總資產頁改", "/assets")));
+		assertThat(rows).filteredOn(c -> c.item().equals("玉山質押")).singleElement().satisfies(
+				c -> assertThat(c.links()).containsExactly(new DoneCheck.Link("去資金來源頁改", "/funding#loan-" + p.loan())));
+		assertThat(rows).filteredOn(c -> c.group().equals("股票")).allSatisfy(
+				c -> assertThat(c.links()).containsExactly(new DoneCheck.Link("去股票頁改", "/stocks")));
+		assertThat(rows).flatMap(DoneCheck::links).noneMatch(l -> l.url().startsWith("/welcome"));
+	}
+
 	private record Pledged(Long account, Long loan) {
 	}
 
