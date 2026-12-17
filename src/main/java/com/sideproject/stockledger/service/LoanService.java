@@ -94,8 +94,8 @@ public class LoanService {
 	private static final BigDecimal FALLBACK_WARN = new BigDecimal("150");
 	private static final BigDecimal FALLBACK_CALL = new BigDecimal("130");
 	private static final BigDecimal FALLBACK_TOPUP = new BigDecimal("166");
-	/** 到期前幾天開始提醒（spec 4.8a-5）。 */
-	static final int DUE_REMINDER_DAYS = 30;
+	/** 到期前幾天開始提醒（spec 4.8a-5）：資料庫查不到個人設定時的保底值（DR-087）。 */
+	static final int DEFAULT_DUE_REMINDER_DAYS = 30;
 	private static final int MAX_NAME_LENGTH = 50;
 	private static final int MAX_PERIODS = 600;
 
@@ -1474,7 +1474,7 @@ public class LoanService {
 		if (dueDate != null && !paidOff) {
 			daysToDue = (int) ChronoUnit.DAYS.between(today, dueDate);
 		}
-		boolean dueSoon = daysToDue != null && daysToDue <= DUE_REMINDER_DAYS;
+		boolean dueSoon = daysToDue != null && daysToDue <= rateSettings.reminderDays(RateKind.LOAN_DUE_REMINDER_DAYS, DEFAULT_DUE_REMINDER_DAYS);
 		LoanUsage usage = sc.portfolio().loans().get(loan.getId());
 		BigDecimal undeployed = usage == null ? remaining : usage.undeployed();
 		List<LoanHoldingLine> deployedIn = new ArrayList<>();

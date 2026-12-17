@@ -208,6 +208,68 @@ class RateSettingServiceTest {
 			.isInstanceOf(IllegalArgumentException.class);
 	}
 
+	// ---------- 提醒天數（spec 4.5-5、DR-087） ----------
+
+	/** fallback 傳 -1：拿到的是 V18 seed 的值，不是保底值。 */
+	@Test
+	void reminderDaysDefaultsFromSeed() {
+		assertThat(service.reminderDays(RateKind.LOAN_DUE_REMINDER_DAYS, -1)).isEqualTo(30);
+		assertThat(service.reminderDays(RateKind.RECONCILE_REMINDER_DAYS, -1)).isEqualTo(30);
+		assertThat(service.reminderDays(RateKind.DIVIDEND_REMINDER_DAYS, -1)).isEqualTo(180);
+		assertThat(service.reminderDays(RateKind.BACKUP_REMINDER_DAYS, -1)).isEqualTo(365);
+	}
+
+	@Test
+	void reminderDaysUsesPersonalVersion() {
+		service.addPersonalVersion(form(RateKind.RECONCILE_REMINDER_DAYS, "60", LocalDate.now(clock)));
+
+		assertThat(service.reminderDays(RateKind.RECONCILE_REMINDER_DAYS, -1)).isEqualTo(60);
+	}
+
+	@Test
+	void reminderDaysUsesVersionEffectiveToday() {
+		service.addPersonalVersion(form(RateKind.RECONCILE_REMINDER_DAYS, "60", LocalDate.now(clock).plusDays(1)));
+
+		assertThat(service.reminderDays(RateKind.RECONCILE_REMINDER_DAYS, -1)).isEqualTo(30);
+	}
+
+	@Test
+	void otherUsersDaysDoNotApply() {
+		loginAs("ben");
+		service.addPersonalVersion(form(RateKind.RECONCILE_REMINDER_DAYS, "60", LocalDate.now(clock)));
+		loginAs("amy");
+
+		assertThat(service.reminderDays(RateKind.RECONCILE_REMINDER_DAYS, -1)).isEqualTo(30);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "0", "3651", "1.5", "-1" })
+	void daysMustBeWholeNumberInRange(String input) {
+		assertThatThrownBy(() -> service.addPersonalVersion(form(RateKind.DIVIDEND_REMINDER_DAYS, input, LocalDate.now(clock))))
+			.isInstanceOf(IllegalArgumentException.class)
+			.hasMessageContaining("1～3650 的整數");
+		assertThat(personalRowCount()).isZero();
+	}
+
+	/** 天數不像比率要 ÷ 100：填 3650 就存 3650。 */
+	@Test
+	void daysUpperBoundAllowedAndStoredAsIs() {
+		service.addPersonalVersion(form(RateKind.BACKUP_REMINDER_DAYS, "3650", LocalDate.now(clock)));
+
+		assertThat(service.reminderDays(RateKind.BACKUP_REMINDER_DAYS, -1)).isEqualTo(3650);
+	}
+
+	@Test
+	void daysShownWithUnit() {
+		assertThat(row(RateKind.DIVIDEND_REMINDER_DAYS).displayValue()).isEqualTo("180 天");
+	}
+
+	@Test
+	void reminderDaysRejectsNonDaysKind() {
+		assertThatThrownBy(() -> service.reminderDays(RateKind.BROKERAGE_DISCOUNT, 1))
+			.isInstanceOf(IllegalArgumentException.class);
+	}
+
 	// ---------- 設定頁表格 ----------
 
 	@Test

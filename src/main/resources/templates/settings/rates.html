@@ -55,7 +55,7 @@
 
 			<label for="value">數值</label>
 			<input id="value" type="text" inputmode="decimal" th:field="*{value}" th:errorclass="field-invalid" required>
-			<p class="muted hint">手續費折扣填百分比：2.8 折填 28、6 折填 60。最低手續費填整數元，例如 20。質押預設門檻填百分比，例如補繳目標 166% 填 166；只影響之後新增的質押。</p>
+			<p class="muted hint">手續費折扣填百分比：2.8 折填 28、6 折填 60。最低手續費填整數元，例如 20。質押預設門檻填百分比，例如補繳目標 166% 填 166；只影響之後新增的質押。提醒天數填整數，例如 30。</p>
 			<p class="field-error" th:if="${#fields.hasErrors('value')}" th:errors="*{value}">錯誤訊息</p>
 
 			<label for="effectiveDate">生效日期</label>

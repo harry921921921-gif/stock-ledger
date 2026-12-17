@@ -27,7 +27,9 @@ import com.sideproject.stockledger.dto.AllocationLine;
 import com.sideproject.stockledger.dto.CashAccountForm;
 import com.sideproject.stockledger.dto.DividendForm;
 import com.sideproject.stockledger.dto.LoanForm;
+import com.sideproject.stockledger.dto.RateSettingForm;
 import com.sideproject.stockledger.dto.StocksView;
+import com.sideproject.stockledger.entity.RateKind;
 import com.sideproject.stockledger.dto.TradeForm;
 import com.sideproject.stockledger.entity.AppUser;
 import com.sideproject.stockledger.entity.CashAccountType;
@@ -48,6 +50,9 @@ class TradeServiceTest {
 
 	@Autowired
 	private TradeService service;
+
+	@Autowired
+	private RateSettingService rateSettings;
 
 	@Autowired
 	private LoanService loans;
@@ -318,6 +323,21 @@ class TradeServiceTest {
 		assertThat(after.dividendSuggestions()).isEmpty();
 		assertThat(after.holdings().get(0).dividends()).isEqualByComparingTo("25256");
 		assertThat(jdbc.queryForMap("SELECT type, nhi_amount FROM cash_movement")).containsEntry("type", "DIVIDEND");
+	}
+
+	/** 配息未入帳提醒天數可以自己設（DR-087）：設 30 天，40 天前除息的不再建議，20 天前的仍建議。 */
+	@Test
+	void dividendReminderUsesPersonalDays() {
+		rateSettings.addPersonalVersion(
+				new RateSettingForm(RateKind.DIVIDEND_REMINDER_DAYS, new BigDecimal("30"), today, null));
+		service.create(new TradeForm(TradeType.OPENING, today.minusDays(60), "0056", null, 1000L,
+				new BigDecimal("33"), null, null, null, List.of()));
+		jdbc.update("INSERT INTO dividend (stock_id, ex_date, cash_per_share, updated_at) VALUES (?, ?, 1, NOW())",
+				etf, today.minusDays(40));
+		assertThat(service.view().dividendSuggestions()).isEmpty();
+
+		jdbc.update("UPDATE dividend SET ex_date = ? WHERE stock_id = ?", today.minusDays(20), etf);
+		assertThat(service.view().dividendSuggestions()).hasSize(1);
 	}
 
 	/** 持股表：平均成本、現價、市值、帳面損益、報酬率、預估年配息（spec 5.4、5.6）。 */

@@ -81,8 +81,8 @@ public class TradeService {
 	private static final BigDecimal MAX_PRICE = new BigDecimal("1e8");
 	private static final long MAX_SHARES = 1_000_000_000_000L;
 	private static final int RECENT_SALES = 10;
-	/** 除息後多久內還沒記入帳就提醒（我的判斷：配息通常在除息後一個月內發放）。 */
-	private static final int SUGGEST_DAYS = 180;
+	/** 除息後多久內還沒記入帳就提醒：故意放寬，抓晚發或晚記的配息；資料庫查不到個人設定時的保底值（DR-087）。 */
+	private static final int DEFAULT_SUGGEST_DAYS = 180;
 
 	/** 個人費率沒設定時的預設（spec 第 5 節：最低手續費整股 20 元、零股 1 元；沒有折扣）。 */
 	private static final BigDecimal DEFAULT_DISCOUNT = BigDecimal.ONE;
@@ -879,7 +879,7 @@ public class TradeService {
 	}
 
 	/**
-	 * 已經除息（最近 180 天）、除息前一天有持股、而且除息日以後還沒記這檔股票的配息 → 建議入帳金額與二代健保。
+	 * 已經除息（最近 N 天，個人設定，預設 180）、除息前一天有持股、而且除息日以後還沒記這檔股票的配息 → 建議入帳金額與二代健保。
 	 */
 	private List<DividendSuggestion> suggestions(Long userId, Portfolio portfolio, LocalDate today) {
 		List<TradeEvent> events = trades.findByUserIdAndVoidedFalse(userId).stream()
@@ -893,10 +893,11 @@ public class TradeService {
 		List<CashMovement> received = movements.findByUserIdAndTypeAndVoidedFalse(userId, CashMovementType.DIVIDEND);
 		Map<Long, Stock> stockById = stocks.findByIdIn(new ArrayList<>(stockIds)).stream()
 			.collect(Collectors.toMap(Stock::getId, s -> s));
+		int suggestDays = rates.reminderDays(RateKind.DIVIDEND_REMINDER_DAYS, DEFAULT_SUGGEST_DAYS);
 		List<DividendSuggestion> result = new ArrayList<>();
 		for (Dividend d : dividends.findByStockIdInOrderByExDateDesc(stockIds)) {
 			if (d.getCashPerShare() == null || d.getCashPerShare().signum() <= 0 || d.getExDate().isAfter(today)
-					|| d.getExDate().isBefore(today.minusDays(SUGGEST_DAYS))) {
+					|| d.getExDate().isBefore(today.minusDays(suggestDays))) {
 				continue;
 			}
 			long shares = PortfolioCalculator.sharesOn(events, d.getStockId(), d.getExDate().minusDays(1));

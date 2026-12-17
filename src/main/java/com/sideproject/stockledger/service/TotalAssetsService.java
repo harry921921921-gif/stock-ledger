@@ -35,6 +35,7 @@ import com.sideproject.stockledger.dto.TotalAssetsView;
 import com.sideproject.stockledger.entity.CashAccount;
 import com.sideproject.stockledger.entity.CashMovement;
 import com.sideproject.stockledger.entity.CashMovementType;
+import com.sideproject.stockledger.entity.RateKind;
 import com.sideproject.stockledger.entity.Loan;
 import com.sideproject.stockledger.entity.RecurringItem;
 
@@ -45,8 +46,8 @@ import com.sideproject.stockledger.entity.RecurringItem;
 @Service
 public class TotalAssetsService {
 
-	/** 超過幾天沒對帳要提醒（spec 4.6-7）。 */
-	static final int RECONCILE_REMINDER_DAYS = 30;
+	/** 超過幾天沒對帳要提醒（spec 4.6-7）：資料庫查不到個人設定時的保底值（DR-087）。 */
+	static final int DEFAULT_RECONCILE_REMINDER_DAYS = 30;
 
 	private static final int RECENT_COUNT = 10;
 
@@ -62,12 +63,15 @@ public class TotalAssetsService {
 	private final TradeService trades;
 	private final PledgeStatusService pledgeStatus;
 	private final MoneyFormatter money;
+	private final RateSettingService rateSettings;
 	private final Clock clock;
 
 	public TotalAssetsService(CashAccountService accounts, CashMovementService movements,
 			RecurringItemService recurringItems, LoanService loans, TradeService trades, PledgeStatusService pledgeStatus, MoneyFormatter money,
+			RateSettingService rateSettings,
 			Clock clock) {
 		this.pledgeStatus = pledgeStatus;
+		this.rateSettings = rateSettings;
 		this.trades = trades;
 		this.loans = loans;
 		this.accounts = accounts;
@@ -99,7 +103,8 @@ public class TotalAssetsService {
 			.sorted(Comparator.comparing(AllocationRow::amount).reversed().thenComparing(AllocationRow::name))
 			.toList();
 
-		List<AccountCard> cards = myAccounts.stream().map(a -> card(a, ledger, events, today)).toList();
+		int reconcileDays = rateSettings.reminderDays(RateKind.RECONCILE_REMINDER_DAYS, DEFAULT_RECONCILE_REMINDER_DAYS);
+		List<AccountCard> cards = myAccounts.stream().map(a -> card(a, ledger, events, today, reconcileDays)).toList();
 		MonthlyNetWorthChange monthChange = monthChange(events, YearMonth.from(today));
 
 		List<MovementRow> recent = rows(movements.listAll().stream().filter(m -> !m.isVoided()).limit(RECENT_COUNT)
@@ -185,7 +190,8 @@ public class TotalAssetsService {
 		return balanceOf(CashLedgerCalculator.compute(movements.activeEvents(), LocalDate.now(clock)), accountId);
 	}
 
-	private AccountCard card(CashAccount account, CashLedger ledger, List<CashEvent> events, LocalDate today) {
+	private AccountCard card(CashAccount account, CashLedger ledger, List<CashEvent> events, LocalDate today,
+			int reconcileDays) {
 		BigDecimal balance = balanceOf(ledger, account.getId());
 		CashEvent last = ledger.lastReconciliation().get(account.getId());
 		LocalDate opening = events.stream()
@@ -195,10 +201,10 @@ public class TotalAssetsService {
 			.orElse(null);
 		// 從上次對帳日 → 初始現金餘額日 → 帳戶建立日起算
 		LocalDate since = last != null ? last.date() : opening != null ? opening : account.getCreatedAt().toLocalDate();
-		boolean overdue = ChronoUnit.DAYS.between(since, today) > RECONCILE_REMINDER_DAYS;
+		boolean overdue = ChronoUnit.DAYS.between(since, today) > reconcileDays;
 		return new AccountCard(account.getId(), account.getName(), account.getType().label(), balance,
 				last == null ? null : last.date(), last == null ? null : ledger.adjustments().get(last.id()), overdue,
-				balance.signum() < 0, opening != null);
+				balance.signum() < 0, opening != null, reconcileDays);
 	}
 
 	private List<MovementRow> rows(List<CashMovement> list, List<CashAccount> myAccounts, CashLedger ledger) {

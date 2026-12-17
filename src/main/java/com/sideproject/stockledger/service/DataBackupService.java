@@ -14,6 +14,7 @@ import com.sideproject.stockledger.dto.DataPage;
 import com.sideproject.stockledger.entity.BackupLog;
 import com.sideproject.stockledger.entity.BackupLog.Kind;
 import com.sideproject.stockledger.entity.BackupLog.Result;
+import com.sideproject.stockledger.entity.RateKind;
 import com.sideproject.stockledger.repository.BackupLogRepository;
 import com.sideproject.stockledger.security.CurrentUser;
 
@@ -24,33 +25,37 @@ import com.sideproject.stockledger.security.CurrentUser;
 @Service
 public class DataBackupService {
 
-	/** spec 7.2「每年」匯出完整 CSV、「每年」演練還原：超過這麼多天提醒。 */
-	static final int YEARLY_DAYS = 365;
+	/** spec 7.2「每年」匯出完整 CSV、「每年」演練還原：超過這麼多天提醒；資料庫查不到個人設定時的保底值（DR-087）。 */
+	static final int DEFAULT_REMINDER_DAYS = 365;
 
 	private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
 	private final BackupLogRepository logs;
 	private final CurrentUser currentUser;
+	private final RateSettingService rateSettings;
 	private final Clock clock;
 
-	public DataBackupService(BackupLogRepository logs, CurrentUser currentUser, Clock clock) {
+	public DataBackupService(BackupLogRepository logs, CurrentUser currentUser, RateSettingService rateSettings,
+			Clock clock) {
 		this.logs = logs;
 		this.currentUser = currentUser;
+		this.rateSettings = rateSettings;
 		this.clock = clock;
 	}
 
 	@Transactional(readOnly = true)
 	public DataPage page() {
 		LocalDateTime now = LocalDateTime.now(clock);
+		int days = rateSettings.reminderDays(RateKind.BACKUP_REMINDER_DAYS, DEFAULT_REMINDER_DAYS);
 		Optional<BackupLog> export = logs.findFirstByKindAndResultAndUserIdOrderByHappenedAtDescIdDesc(Kind.EXPORT,
 				Result.SUCCESS, currentUser.id());
 		String exportNotice = export.isEmpty() ? "還沒匯出過；建議每年匯出一次，自己另外留一份"
-				: olderThan(export.get(), now, YEARLY_DAYS) ? "超過一年沒有匯出了；建議每年匯出一次" : null;
-		DataPage.AdminPart admin = currentUser.isAdmin() ? adminPart(now) : null;
+				: olderThan(export.get(), now, days) ? "超過 " + days + " 天沒有匯出了；建議定期匯出" : null;
+		DataPage.AdminPart admin = currentUser.isAdmin() ? adminPart(now, days) : null;
 		return new DataPage(export.map(e -> e.getHappenedAt().format(TIME)).orElse("還沒匯出過"), exportNotice, admin);
 	}
 
-	private DataPage.AdminPart adminPart(LocalDateTime now) {
+	private DataPage.AdminPart adminPart(LocalDateTime now, int days) {
 		Optional<BackupLog> backup = logs.findFirstByKindAndResultOrderByHappenedAtDescIdDesc(Kind.BACKUP,
 				Result.SUCCESS);
 		// 備份只在平日 14:10 資料有變時才做（DR-069），很多天沒有備份是正常的，所以不看隔了幾天，只看最近一次有沒有失敗
@@ -62,7 +67,7 @@ public class DataBackupService {
 		Optional<BackupLog> drill = logs.findFirstByKindAndResultOrderByHappenedAtDescIdDesc(Kind.RESTORE_DRILL,
 				Result.SUCCESS);
 		String drillNotice = drill.isEmpty() ? "還沒記錄過還原演練；建議每年照 docs/backup.md 演練一次"
-				: olderThan(drill.get(), now, YEARLY_DAYS) ? "超過一年沒有演練還原了；建議每年演練一次" : null;
+				: olderThan(drill.get(), now, days) ? "超過 " + days + " 天沒有演練還原了；建議定期演練" : null;
 		return new DataPage.AdminPart(
 				backup.map(b -> b.getHappenedAt().format(TIME) + "　" + b.getFileName()).orElse("還沒有成功的備份紀錄"),
 				backupNotice,
