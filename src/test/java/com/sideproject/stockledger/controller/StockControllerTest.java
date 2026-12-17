@@ -263,6 +263,23 @@ class StockControllerTest {
 			.andExpect(flash().attribute("message", "實際入帳金額要是正整數"));
 	}
 
+	/** 預估年配息改成展開式（DR-093）：格子只有數字和 ▸，展開列（預設收起）有下次配息、次數來源、最近除息。 */
+	@Test
+	@WithUserDetails(value = "sc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void dividendOutlookRow() throws Exception {
+		buy();
+		Long stockId = jdbc.queryForObject("SELECT id FROM stock WHERE code = '0056'", Long.class);
+		jdbc.update("INSERT INTO dividend (stock_id, ex_date, cash_per_share, pay_date, updated_at) VALUES (?, ?, 1.72, ?, NOW())",
+				stockId, today.plusDays(5), today.plusDays(25));
+		mvc.perform(get("/stocks"))
+			.andExpect(content().string(containsString("aria-controls=\"dividend-outlook-" + stockId + "\"")))
+			.andExpect(content().string(containsString("id=\"dividend-outlook-" + stockId + "\" hidden")))
+			.andExpect(content().string(containsString("下次配息")))
+			.andExpect(content().string(containsString(today.plusDays(25) + " · 約 ")))
+			// 共用設定裡 0056 已經手動設了年配息次數
+			.andExpect(content().string(containsString("手動設定")));
+	}
+
 	/** 年配息次數是共用資料：一般使用者看不到設定表單，直接送也會被擋（403）。 */
 	@Test
 	@WithUserDetails(value = "sc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)

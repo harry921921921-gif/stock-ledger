@@ -169,6 +169,64 @@ public class FakeTwseConfig {
 			return split(tpexEtfSplitResults);
 		}
 
+		// ---------- 配息資料補齊（DR-093） ----------
+
+		public static final String TWSE_HISTORY_EMPTY = "{\"stat\":\"OK\",\"fields\":[\"資料日期\",\"股票代號\",\"股票名稱\",\"權值+息值\",\"權/息\"],\"data\":[]}";
+		public static final String TPEX_HISTORY_EMPTY = "{\"tables\":[]}";
+		public static final String MOPS_EMPTY = "<table><tr><th>公司代號</th><th>公司名稱</th><th>股利所屬期間</th><th>權利分派基準日</th>"
+				+ "<th>股票股利</th><th>現金股利</th></tr><tr><th>a</th><th>b</th><th>除權交易日</th><th>c</th><th>d</th><th>e</th>"
+				+ "<th>除息交易日</th><th>現金股利發放日</th></tr></table>";
+		public static final String ETF_EMPTY = "<table><tr><th>證券代號</th><th>證券簡稱</th><th>除息交易日</th><th>收益分配基準日</th>"
+				+ "<th>收益分配發放日</th><th>收益分配金額 (每1受益權益單位)</th></tr></table>";
+
+		public String twseHistory = TWSE_HISTORY_EMPTY;
+		public String tpexHistory = TPEX_HISTORY_EMPTY;
+		public String mopsSii = MOPS_EMPTY;
+		public String mopsOtc = MOPS_EMPTY;
+		public String twseEtf = ETF_EMPTY;
+		public final java.util.Map<String, String> tpexEtf = new java.util.HashMap<>();
+		public final java.util.List<String> scheduleCalls = new java.util.ArrayList<>();
+
+		public void resetSchedule() {
+			twseHistory = TWSE_HISTORY_EMPTY;
+			tpexHistory = TPEX_HISTORY_EMPTY;
+			mopsSii = MOPS_EMPTY;
+			mopsOtc = MOPS_EMPTY;
+			twseEtf = ETF_EMPTY;
+			tpexEtf.clear();
+			scheduleCalls.clear();
+		}
+
+		@Override
+		public String twseDividendHistoryJson(LocalDate from, LocalDate to) {
+			scheduleCalls.add("twseHistory " + from + "~" + to);
+			return twseHistory;
+		}
+
+		@Override
+		public String tpexDividendHistoryJson(LocalDate from, LocalDate to) {
+			scheduleCalls.add("tpexHistory " + from + "~" + to);
+			return tpexHistory;
+		}
+
+		@Override
+		public String mopsPayDatesHtml(com.sideproject.stockledger.entity.StockMarket market, int rocYear) {
+			scheduleCalls.add("mops " + market + " " + rocYear);
+			return market == com.sideproject.stockledger.entity.StockMarket.TPEX ? mopsOtc : mopsSii;
+		}
+
+		@Override
+		public String twseEtfPayDatesHtml(int year) {
+			scheduleCalls.add("twseEtf " + year);
+			return twseEtf;
+		}
+
+		@Override
+		public String tpexEtfProductJson(String code) {
+			scheduleCalls.add("tpexEtf " + code);
+			return tpexEtf.getOrDefault(code, "{}");
+		}
+
 	}
 
 }

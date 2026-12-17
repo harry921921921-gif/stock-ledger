@@ -3,6 +3,8 @@ package com.sideproject.stockledger.service;
 import java.time.LocalDate;
 import java.time.YearMonth;
 
+import com.sideproject.stockledger.entity.StockMarket;
+
 /**
  * 證交所與櫃買中心 OpenAPI（DR-004、DR-024、DR-049）。回傳原始 JSON 字串，解析交給 TwseParser。
  * 介面讓測試換成假的資料，不會真的連網路。
@@ -47,5 +49,22 @@ public interface TwseClient {
 
 	/** 櫃買中心網站「ETF 分割恢復買賣參考價」，from～to 恢復買賣的（DR-072）。 */
 	String tpexEtfSplitResultsJson(LocalDate from, LocalDate to);
+
+	// ---------- 配息資料補齊（DR-093） ----------
+
+	/** 證交所網站「除權除息計算結果表」TWT49U，from～to 已除權除息的。 */
+	String twseDividendHistoryJson(LocalDate from, LocalDate to);
+
+	/** 櫃買中心網站「除權除息計算結果表」exDailyQ，from～to 已除權除息的。 */
+	String tpexDividendHistoryJson(LocalDate from, LocalDate to);
+
+	/** 公開資訊觀測站「公司股利分派公告資料彙總表」t108sb27（HTML），某市場某一年（民國年）的公告。 */
+	String mopsPayDatesHtml(StockMarket market, int rocYear);
+
+	/** 證交所 ETF e添富「配息清單」（HTML），某一年（西元）全部上市 ETF。 */
+	String twseEtfPayDatesHtml(int year);
+
+	/** 櫃買 ETF 訊息中心單一 ETF 資訊（JSON，含最近幾次發放日與金額）。 */
+	String tpexEtfProductJson(String code);
 
 }

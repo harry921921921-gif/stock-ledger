@@ -87,7 +87,8 @@
 				<table class="table">
 					<thead><tr><th>股票</th><th class="num">股數</th><th class="num">平均成本</th><th class="num">收盤價</th><th class="num">市值</th><th class="num">帳面損益</th><th class="num">報酬率</th><th class="num">含息報酬率</th><th class="num">累計配息</th><th class="num">預估年配息</th><th>資金來源</th></tr></thead>
 					<tbody>
-					<tr th:each="h : ${v.holdings()}">
+					<th:block th:each="h : ${v.holdings()}">
+					<tr>
 						<td><span th:text="|${h.code()} ${h.name()}|">0056 元大高股息</span>
 							<span class="badge" th:if="${h.marketTag() != null}" th:text="${h.marketTag()}">上櫃</span>
 							<span class="badge" th:if="${h.pledgedShares() > 0}" th:text="|質押中 ${#numbers.formatInteger(h.pledgedShares(), 1, 'COMMA')} 股|">質押中 1,000 股</span></td>
@@ -102,20 +103,54 @@
 						<td class="num" th:text="${@money.plain(h.dividends())}">0</td>
 						<td class="num">
 							<span th:text="${h.annualDividend() != null} ? ${@money.plain(h.annualDividend())} : '—'">6,880</span>
-							<small class="muted" th:if="${h.dividendsPerYear() != null}" th:text="|（一年 ${h.dividendsPerYear()} 次）|">（一年 4 次）</small>
-							<!-- 年配息次數是所有使用者共用的資料，只有管理者可以設定 -->
-							<form class="inline-form inline-form-compact" method="post" th:if="${v.admin()}"
-									th:action="@{/stocks/{code}/dividends-per-year(code=${h.code()})}">
-								<select name="times" th:attr="aria-label=|${h.code()} 一年配息幾次|">
-									<option value="">未設定</option>
-									<option th:each="n : ${ {1, 2, 3, 4, 6, 12} }" th:value="${n}" th:text="|一年 ${n} 次|"
-											th:selected="${h.dividendsPerYear() == n}">一年 4 次</option>
-								</select>
-								<button type="submit" class="btn btn-link" data-busy-text="儲存中…">儲存</button>
-							</form>
+							<!-- 展開列（DR-093）：下次配息、一年配幾次、最近除息；切換只用 app.js 改 hidden，不做計算 -->
+							<button type="button" class="expand-toggle" aria-expanded="false"
+									th:attr="aria-controls=|dividend-outlook-${h.stockId()}|,aria-label=|展開 ${h.code()} 配息資訊|">▸</button>
 						</td>
 						<td th:text="${h.sources()}">自有 100%</td>
 					</tr>
+					<tr class="detail-row" th:id="|dividend-outlook-${h.stockId()}|" hidden>
+						<td colspan="11">
+							<div class="detail-grid" th:with="o=${h.outlook()}">
+								<div>
+									<span class="detail-label">下次配息</span>
+									<th:block th:if="${o.next() != null}">
+										<strong class="mono" th:text="|${o.next().payDate()} · 約 ${@money.plain(o.next().estimate())}|">2027-02-11 · 約 25,256</strong>
+										<span class="amount-tag amount-estimate">預估</span>
+										<span class="detail-note" th:text="|除息 ${o.next().exDate()} · 每股 ${o.next().perShare().stripTrailingZeros().toPlainString()}|">除息 2027-01-21 · 每股 1.72</span>
+									</th:block>
+									<th:block th:unless="${o.next() != null}">
+										<strong>還沒公告</strong>
+										<span class="detail-note">公告後會自動出現</span>
+									</th:block>
+								</div>
+								<div>
+									<span class="detail-label">一年配息次數</span>
+									<strong th:text="${h.dividendsPerYear() != null} ? |${h.dividendsPerYear()} 次| : '—'">4 次</strong>
+									<span class="detail-note" th:text="${o.timesSource()}">系統數：過去 12 個月除息 4 次</span>
+									<!-- 年配息次數是所有使用者共用的資料，只有管理者可以手動取代系統數的 -->
+									<form class="inline-form inline-form-compact" method="post" th:if="${v.admin()}"
+											th:action="@{/stocks/{code}/dividends-per-year(code=${h.code()})}">
+										<select name="times" th:attr="aria-label=|${h.code()} 一年配息幾次|">
+											<option value="">系統數</option>
+											<option th:each="n : ${ {1, 2, 3, 4, 6, 12} }" th:value="${n}" th:text="|手動：一年 ${n} 次|"
+													th:selected="${o.manualSetting() == n}">手動：一年 4 次</option>
+										</select>
+										<button type="submit" class="btn btn-link" data-busy-text="儲存中…">儲存</button>
+									</form>
+								</div>
+								<div>
+									<span class="detail-label">最近除息</span>
+									<th:block th:if="${!#lists.isEmpty(o.recent())}">
+										<strong class="mono" th:text="${#strings.listJoin(o.recent().![perShare.stripTrailingZeros().toPlainString()], ' · ')}">1.72 · 1.35 · 1.0 · 0.866</strong>
+										<span class="detail-note" th:text="${#strings.listJoin(o.recent().![#temporals.format(exDate, 'yyyy-MM')], '、')}">2026-10、2026-07</span>
+									</th:block>
+									<strong th:if="${#lists.isEmpty(o.recent())}">沒有資料</strong>
+								</div>
+							</div>
+						</td>
+					</tr>
+					</th:block>
 					</tbody>
 				</table>
 			</div>

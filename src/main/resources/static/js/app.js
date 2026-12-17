@@ -91,3 +91,20 @@ window.addEventListener('pageshow', function () {
 		}
 	});
 });
+
+// 表格的展開列（DR-093，例如持股的配息資訊）：按 ▸ 切換 aria-controls 指到的那一列；只切換顯示，不做計算。
+document.addEventListener('click', function (event) {
+	var button = event.target.closest('.expand-toggle');
+	if (!button) {
+		return;
+	}
+	var row = document.getElementById(button.getAttribute('aria-controls'));
+	if (!row) {
+		return;
+	}
+	var open = row.hidden;
+	row.hidden = !open;
+	button.setAttribute('aria-expanded', String(open));
+	button.textContent = open ? '▾' : '▸';
+	button.setAttribute('aria-label', button.getAttribute('aria-label').replace(open ? '展開' : '收合', open ? '收合' : '展開'));
+});

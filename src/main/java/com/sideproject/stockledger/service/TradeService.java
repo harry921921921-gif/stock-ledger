@@ -23,6 +23,8 @@ import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.sideproject.stockledger.calculator.DividendScheduleCalculator;
+import com.sideproject.stockledger.calculator.DividendScheduleCalculator.ExDividend;
 import com.sideproject.stockledger.calculator.FeeCalculator;
 import com.sideproject.stockledger.calculator.LoanUsage;
 import com.sideproject.stockledger.calculator.MonthlyStockChange;
@@ -37,6 +39,7 @@ import com.sideproject.stockledger.calculator.TradeEvent;
 import com.sideproject.stockledger.dto.AllocationCut;
 import com.sideproject.stockledger.dto.AllocationLine;
 import com.sideproject.stockledger.dto.DividendForm;
+import com.sideproject.stockledger.dto.DividendOutlook;
 import com.sideproject.stockledger.dto.DividendRecordRow;
 import com.sideproject.stockledger.dto.DividendSuggestion;
 import com.sideproject.stockledger.dto.HoldingRow;
@@ -418,6 +421,7 @@ public class TradeService {
 			.collect(Collectors.toMap(Loan::getId, Loan::getName));
 
 		Map<Long, Long> pledgedByStock = pledgeStatus.pledgedSharesByStock();
+		List<TradeEvent> events = activeTradeEvents(userId);
 		List<HoldingRow> holdings = new ArrayList<>();
 		BigDecimal marketValue = BigDecimal.ZERO;
 		BigDecimal pricedCost = BigDecimal.ZERO;
@@ -432,7 +436,10 @@ public class TradeService {
 			Stock stock = stockById.get(pos.stockId());
 			BigDecimal price = latest.get(pos.stockId());
 			BigDecimal mv = price == null ? null : StockMetricsCalculator.marketValue(pos.shares(), price);
-			BigDecimal annual = annualDividend(stock, notices.getOrDefault(pos.stockId(), List.of()), pos.shares());
+			List<Dividend> stockNotices = notices.getOrDefault(pos.stockId(), List.of());
+			DividendOutlook outlook = outlook(stock, stockNotices, events, today, pos.shares());
+			Integer times = outlook.manualTimes() ? outlook.manualSetting() : outlook.systemTimes();
+			BigDecimal annual = annualDividend(stockNotices, times, pos.shares());
 			cost = cost.add(pos.cost());
 			if (mv != null) {
 				marketValue = marketValue.add(mv);
@@ -447,9 +454,9 @@ public class TradeService {
 					mv == null ? null : StockMetricsCalculator.returnPercent(mv, pos.cost()).orElse(null),
 					mv == null ? null
 							: StockMetricsCalculator.totalReturnPercent(mv, pos.dividends(), pos.cost()).orElse(null),
-					whole(pos.dividends()), annual, stock.getDividendsPerYear(), sourcesLabel(pos, loanNames),
+					whole(pos.dividends()), annual, times, sourcesLabel(pos, loanNames),
 					pledgedByStock.getOrDefault(pos.stockId(), 0L),
-					stock.getMarket() == StockMarket.TPEX ? StockMarket.TPEX.label() : null));
+					stock.getMarket() == StockMarket.TPEX ? StockMarket.TPEX.label() : null, outlook));
 		}
 		holdings.sort(Comparator.comparing((HoldingRow h) -> h.marketValue() == null ? h.cost() : h.marketValue())
 			.reversed());
@@ -873,15 +880,44 @@ public class TradeService {
 	}
 
 	/** 預估年配息：最近一次有金額的現金股利 × 年配息次數 × 股數；缺資料為 null。 */
-	private static BigDecimal annualDividend(Stock stock, List<Dividend> notices, long shares) {
-		if (stock.getDividendsPerYear() == null) {
+	private static BigDecimal annualDividend(List<Dividend> notices, Integer times, long shares) {
+		if (times == null) {
 			return null;
 		}
 		return notices.stream()
 			.filter(d -> d.getCashPerShare() != null)
 			.findFirst()
-			.map(d -> StockMetricsCalculator.annualDividend(d.getCashPerShare(), stock.getDividendsPerYear(), shares))
+			.map(d -> StockMetricsCalculator.annualDividend(d.getCashPerShare(), times, shares))
 			.orElse(null);
+	}
+
+	/** 持股展開列最多列幾次最近除息。 */
+	static final int RECENT_EX_DIVIDENDS = 4;
+
+	/**
+	 * 預估年配息的展開列（DR-093）：系統數的年配息次數、手動設定、下次配息（已公告、還沒發放）與最近除息。
+	 * 下次配息的預估：已經除息用除息前一天的持股，還沒除息用今天的持股；扣二代健保（除息日當時的費率）。
+	 */
+	private DividendOutlook outlook(Stock stock, List<Dividend> notices, List<TradeEvent> events, LocalDate today,
+			long sharesNow) {
+		List<ExDividend> list = notices.stream()
+			.map(d -> new ExDividend(d.getExDate(), d.getCashPerShare(), d.getPayDate()))
+			.toList();
+		DividendOutlook.NextDividend next = DividendScheduleCalculator.nextPayment(list, today)
+			.map(x -> {
+				long shares = x.exDate().isAfter(today) ? sharesNow
+						: PortfolioCalculator.sharesOn(events, stock.getId(), x.exDate().minusDays(1));
+				return shares <= 0 ? null
+						: new DividendOutlook.NextDividend(x.payDate(), x.exDate(), x.cashPerShare(),
+								netDividend(x.exDate(), x.cashPerShare(), shares));
+			})
+			.orElse(null);
+		List<DividendOutlook.RecentDividend> recent = DividendScheduleCalculator.recent(list, today, RECENT_EX_DIVIDENDS)
+			.stream()
+			.map(x -> new DividendOutlook.RecentDividend(x.exDate(), x.cashPerShare()))
+			.toList();
+		return new DividendOutlook(DividendScheduleCalculator.timesPerYear(list, today), stock.getDividendsPerYear(),
+				DividendScheduleCalculator.shortHistory(list, today), next, recent);
 	}
 
 	/** 「自有 40%、玉山質押 60%」：依各來源金額占持股成本的比例。 */

@@ -38,6 +38,10 @@ public class Dividend {
 	@Column(name = "updated_at", nullable = false)
 	private LocalDateTime updatedAt;
 
+	/** 發放日（DR-093，V20）；對不到官方資料就是 null，不推估。 */
+	@Column(name = "pay_date")
+	private LocalDate payDate;
+
 	protected Dividend() {
 		// JPA 需要
 	}
@@ -80,6 +84,20 @@ public class Dividend {
 
 	public BigDecimal getStockRatio() {
 		return stockRatio;
+	}
+
+	/** 補上或更新發放日（官方改日期時以最新抓到的為準）。回傳是否有改。 */
+	public boolean updatePayDate(LocalDate date, LocalDateTime now) {
+		if (date == null || date.equals(payDate)) {
+			return false;
+		}
+		this.payDate = date;
+		this.updatedAt = now;
+		return true;
+	}
+
+	public LocalDate getPayDate() {
+		return payDate;
 	}
 
 }

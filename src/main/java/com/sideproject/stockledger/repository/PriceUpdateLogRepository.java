@@ -17,4 +17,7 @@ public interface PriceUpdateLogRepository extends Repository<PriceUpdateLog, Lon
 	/** 某一種最近的一筆（15:00 補抓看除權息上次有沒有失敗，DR-071）。 */
 	Optional<PriceUpdateLog> findFirstByKindOrderByRunAtDescIdDesc(String kind);
 
+	/** 某一種最近一次某結果（DR-093 判斷是不是第一次補抓歷史）。 */
+	Optional<PriceUpdateLog> findFirstByKindAndResultOrderByRunAtDescIdDesc(String kind, String result);
+
 }

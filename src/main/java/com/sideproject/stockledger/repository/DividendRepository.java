@@ -17,4 +17,7 @@ public interface DividendRepository extends Repository<Dividend, Long> {
 
 	List<Dividend> findByStockIdInOrderByExDateDesc(Collection<Long> stockIds);
 
+	/** 某天以後（含）除息的（DR-093 找要查發放日的櫃買 ETF）。 */
+	List<Dividend> findByExDateGreaterThanEqual(java.time.LocalDate from);
+
 }
