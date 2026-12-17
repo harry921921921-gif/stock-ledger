@@ -51,6 +51,7 @@ import com.sideproject.stockledger.dto.LoanPreview;
 import com.sideproject.stockledger.dto.LoanPurchaseLine;
 import com.sideproject.stockledger.dto.NewPledgeLine;
 import com.sideproject.stockledger.dto.TradeForm;
+import com.sideproject.stockledger.dto.PrincipalCheck;
 import com.sideproject.stockledger.dto.PrincipalForm;
 import com.sideproject.stockledger.dto.RateVersionForm;
 import com.sideproject.stockledger.dto.ConfirmRow;
@@ -1332,6 +1333,23 @@ public class LoanService {
 	public Optional<LocalDate> firstLoanDate() {
 		return listMine().stream().map(Loan::getStartDate).min(Comparator.naturalOrder());
 	}
+	/**
+	 * 剩餘本金對帳（DR-092 第 3 階段）：和銀行 App 的剩餘本金比，只回傳差額與可以去補的地方，不寫任何東西。
+	 * 別人的借款 → NotFoundException；銀行的數字沒填、是負數或有小數 → LoanValidationException。
+	 */
+	@Transactional(readOnly = true)
+	public PrincipalCheck principalCheck(Long id, BigDecimal bank) {
+		Loan loan = find(id);
+		if (bank == null || bank.signum() < 0 || bank.stripTrailingZeros().scale() > 0) {
+			throw new LoanValidationException("請填銀行 App 上的剩餘本金（0 以上的整數）");
+		}
+		BigDecimal ledger = whole(facts.read(loan).remaining(today()));
+		boolean paidOff = ledger.signum() <= 0;
+		boolean settle = settleable(loan) && !paidOff;
+		return new PrincipalCheck(loan.getId(), ledger, bank, bank.subtract(ledger), !paidOff && !settle, settle,
+				settleable(loan), loan.getRepaymentMethod() == RepaymentMethod.MONTHLY_FIXED);
+	}
+
 	/** 某一天的剩餘本金（由撥款與還本推算）。 */
 	@Transactional(readOnly = true)
 	public BigDecimal remainingPrincipal(Loan loan, LocalDate asOf) {

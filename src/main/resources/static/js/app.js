@@ -3,6 +3,21 @@
 // 送出前確認：表單有 data-confirm（例如作廢）時先問一次；按「取消」就不送出。
 // 用 capture 階段，確保它比下面「鎖住按鈕」先執行；取消時按鈕也不會被鎖住。
 document.addEventListener('submit', function (event) {
+	// 作廢的圖示按鈕：另有 data-reason-prompt 時，用一個對話框同時確認（data-confirm 的話）和問原因（可不填），
+	// 填進表單裡隱藏的 reason；按「取消」就不送出
+	var ask = event.target.dataset.reasonPrompt;
+	if (ask) {
+		var reason = window.prompt((event.target.dataset.confirm || '') + '\n\n' + ask, '');
+		if (reason === null) {
+			event.preventDefault();
+			return;
+		}
+		var field = event.target.querySelector('input[name="reason"]');
+		if (field) {
+			field.value = reason;
+		}
+		return;
+	}
 	var message = event.target.dataset.confirm;
 	if (message && !window.confirm(message)) {
 		event.preventDefault();

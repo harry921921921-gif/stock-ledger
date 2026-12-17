@@ -33,7 +33,7 @@
 					<td th:text="${a.name}">國泰交割戶</td>
 					<td th:text="${a.type.label()}">證券交割戶</td>
 					<td th:text="${a.institution}">國泰證券</td>
-					<td class="actions"><a th:href="@{/settings/accounts/{id}/edit(id=${a.id})}">修改</a></td>
+					<td class="actions"><a th:replace="~{fragments/icons :: edit(@{/settings/accounts/{id}/edit(id=${a.id})}, ${a.name})}"></a></td>
 				</tr>
 			</tbody>
 		</table>

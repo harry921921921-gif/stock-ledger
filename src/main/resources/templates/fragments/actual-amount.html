@@ -16,7 +16,7 @@
 <!--/* 展開按鈕：rowId＝下面 detail-row 的 id；what＝讀給螢幕閱讀器的「哪一筆」 */-->
 <button th:fragment="toggle(rowId, what)" type="button" class="btn-link expand-toggle actual-toggle"
 	aria-expanded="false" th:attr="aria-controls=${rowId},aria-label=|展開 ${what} 的實際金額表單|"
-	data-closed-text="✎ 改" data-open-text="收合">✎ 改</button>
+	data-closed-text="對帳" data-open-text="收合">對帳</button>
 
 <!--/* 依據：三個按鈕＋其他（選其他才打字） */-->
 <fieldset th:fragment="basis" class="actual-basis">

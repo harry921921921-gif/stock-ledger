@@ -32,6 +32,7 @@ import com.sideproject.stockledger.service.AutoSplitService;
 import com.sideproject.stockledger.service.CashAccountService;
 import com.sideproject.stockledger.service.CashValidationException;
 import com.sideproject.stockledger.service.LoanService;
+import com.sideproject.stockledger.service.ShareCheckService;
 import com.sideproject.stockledger.service.SplitAlertService;
 import com.sideproject.stockledger.service.StockSettingService;
 import com.sideproject.stockledger.service.StockSplitService;
@@ -58,9 +59,12 @@ public class StockController {
 	private final StockSplitService splits;
 	private final AutoSplitService autoSplits;
 	private final SplitAlertService splitAlerts;
+	private final ShareCheckService shareChecks;
 
 	public StockController(TradeService trades, LoanService loans, CashAccountService accounts, FormTokens tokens,
-			StockSettingService stockSettings, StockSplitService splits, AutoSplitService autoSplits, SplitAlertService splitAlerts) {
+			StockSettingService stockSettings, StockSplitService splits, AutoSplitService autoSplits, SplitAlertService splitAlerts,
+			ShareCheckService shareChecks) {
+		this.shareChecks = shareChecks;
 		this.splitAlerts = splitAlerts;
 		this.autoSplits = autoSplits;
 		this.splits = splits;
@@ -87,13 +91,35 @@ public class StockController {
 		return Arrays.stream(TradeType.values()).filter(t -> t != TradeType.SPLIT).toArray(TradeType[]::new);
 	}
 
+	/** check、brokerShares：持股股數對帳（DR-092 第 4 階段），結果顯示在那一檔下面的對帳列。 */
 	@GetMapping("/stocks")
-	public String index(Model model) {
+	public String index(@RequestParam(required = false) String check,
+			@RequestParam(required = false) String brokerShares, Model model) {
 		// 先補記分割公告（DR-072），持股表才會是分割後的數字
 		autoSplits.applyPending();
 		model.addAttribute("view", trades.view());
 		model.addAttribute("dividendRecords", trades.dividendRecords());
+		if (check != null && !check.isBlank()) {
+			model.addAttribute("checkCode", check.strip());
+			model.addAttribute("checkInput", brokerShares);
+			try {
+				model.addAttribute("shareCheck", shareChecks.check(check, wholeShares(brokerShares)));
+			}
+			catch (TradeValidationException ex) {
+				model.addAttribute("shareCheckError", ex.getMessage());
+			}
+		}
 		return "stocks/index";
+	}
+
+	/** 打錯的、有小數的當成沒填（Service 會說「請填券商庫存股數」）。 */
+	private static Long wholeShares(String text) {
+		try {
+			return text == null || text.isBlank() ? null : Long.valueOf(text.strip().replace(",", ""));
+		}
+		catch (NumberFormatException ex) {
+			return null;
+		}
 	}
 
 	// ---------- 新增、修改、作廢交易 ----------

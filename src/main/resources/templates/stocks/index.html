@@ -92,7 +92,14 @@
 						<td><span th:text="|${h.code()} ${h.name()}|">0056 元大高股息</span>
 							<span class="badge" th:if="${h.marketTag() != null}" th:text="${h.marketTag()}">上櫃</span>
 							<span class="badge" th:if="${h.pledgedShares() > 0}" th:text="|質押中 ${#numbers.formatInteger(h.pledgedShares(), 1, 'COMMA')} 股|">質押中 1,000 股</span></td>
-						<td class="num" th:text="${#numbers.formatInteger(h.shares(), 1, 'COMMA')}">1,000</td>
+						<td class="num">
+							<span th:text="${#numbers.formatInteger(h.shares(), 1, 'COMMA')}">1,000</span>
+							<!--/* 股數對帳（DR-092 第 4 階段）：和券商庫存比，展開在下面一列 */-->
+							<button type="button" class="btn-link expand-toggle actual-toggle" data-closed-text="對帳" data-open-text="收合"
+									th:with="open=${checkCode != null and checkCode == h.code()}"
+									th:attr="aria-controls=|shares-check-${h.stockId()}|,aria-expanded=${open},aria-label=|${open ? '收合' : '展開'} ${h.code()} 股數對帳|"
+									th:text="${open} ? '收合' : '對帳'">對帳</button>
+						</td>
 						<td class="num" th:text="${#numbers.formatDecimal(h.averageCost(), 1, 'COMMA', 2, 'POINT')}">50.02</td>
 						<td class="num" th:text="${h.price() != null} ? ${#numbers.formatDecimal(h.price(), 1, 'COMMA', 2, 'POINT')} : '—'">58.75</td>
 						<td class="num" th:text="${h.marketValue() != null} ? ${@money.plain(h.marketValue())} : '—'">58,750</td>
@@ -108,6 +115,52 @@
 									th:attr="aria-controls=|dividend-outlook-${h.stockId()}|,aria-label=|展開 ${h.code()} 配息資訊|">▸</button>
 						</td>
 						<td th:text="${h.sources()}">自有 100%</td>
+					</tr>
+					<tr class="detail-row" th:id="|shares-check-${h.stockId()}|" th:hidden="${checkCode == null or checkCode != h.code()}">
+						<td colspan="11">
+							<div class="actual-panel">
+								<form method="get" th:action="@{/stocks} + |#shares-check-${h.stockId()}|" class="actual-form">
+									<input type="hidden" name="check" th:value="${h.code()}">
+									<div class="actual-row">
+										<label th:for="|broker-shares-${h.stockId()}|">券商庫存</label>
+										<input th:id="|broker-shares-${h.stockId()}|" name="brokerShares" type="text" inputmode="numeric" class="mono"
+												th:value="${checkCode == h.code()} ? ${checkInput} : ''" required>
+										<span class="muted small">股</span>
+										<span class="muted small" th:text="|帳上 ${#numbers.formatInteger(h.shares(), 1, 'COMMA')} 股|">帳上 1,000 股</span>
+										<button type="submit" class="btn btn-secondary">對帳</button>
+									</div>
+									<p class="muted small" th:if="${h.pledgedShares() > 0}"
+											th:text="|質押中的 ${#numbers.formatInteger(h.pledgedShares(), 1, 'COMMA')} 股如果不在券商庫存裡，要加回去|">質押中的 1,000 股如果不在券商庫存裡，要加回去</p>
+								</form>
+								<div class="share-check-result" th:if="${checkCode == h.code()}" aria-live="polite">
+									<p class="alert alert-error" th:if="${shareCheckError != null}" th:text="${shareCheckError}">請填券商庫存股數</p>
+									<th:block th:if="${shareCheck != null}" th:with="c=${shareCheck}">
+										<p th:if="${c.matches()}"><span class="amount-tag amount-actual">一樣</span>
+											<span th:text="|帳上和券商都是 ${#numbers.formatInteger(c.brokerShares(), 1, 'COMMA')} 股|">帳上和券商都是 1,000 股</span></p>
+										<th:block th:unless="${c.matches()}">
+											<p><strong th:text="${c.difference() > 0} ? |帳上少記 ${#numbers.formatInteger(c.gap(), 1, 'COMMA')} 股| : |帳上多記 ${#numbers.formatInteger(c.gap(), 1, 'COMMA')} 股|">帳上少記 50 股</strong>
+												<span class="muted small" th:text="|（帳上 ${#numbers.formatInteger(c.ledgerShares(), 1, 'COMMA')}、券商 ${#numbers.formatInteger(c.brokerShares(), 1, 'COMMA')}）|">（帳上 1,000、券商 1,050）</span></p>
+											<p class="muted small">系統不會自動補一筆，請照券商的紀錄補上漏記的那一筆：</p>
+											<ul class="share-causes">
+												<li th:each="k : ${c.causes()}">
+													<th:block th:if="${k.split()}">
+														<span th:text="|${k.date()} 有分割或面額變更（比例 ${k.ratioText()}），交易紀錄裡沒有|">2026-06-15 有分割（比例 4），交易紀錄裡沒有</span>
+														<a th:href="@{/stocks/split(code=${c.code()},date=${k.date()})}">記分割</a>
+													</th:block>
+													<th:block th:unless="${k.split()}">
+														<span th:text="|${k.date()} 除權有配股（每股 ${k.ratioText()}），交易紀錄裡沒有|">2026-07-10 除權有配股（每股 0.05），交易紀錄裡沒有</span>
+														<a th:href="@{/stocks/trades/new(type=STOCK_DIVIDEND,code=${c.code()})}">記一筆配股</a>
+													</th:block>
+												</li>
+												<li>漏記的買進、賣出或零股：
+													<a th:href="@{/stocks/trades/new(type=BUY,code=${c.code()})}">記一筆買進</a> ·
+													<a th:href="@{/stocks/trades/new(type=SELL,code=${c.code()})}">記一筆賣出</a></li>
+											</ul>
+										</th:block>
+									</th:block>
+								</div>
+							</div>
+						</td>
 					</tr>
 					<tr class="detail-row" th:id="|dividend-outlook-${h.stockId()}|" hidden>
 						<td colspan="11">
@@ -181,7 +234,7 @@
 		<!--/* 最近的配息（DR-092 第 1 階段）：記的金額和系統算的並列，可以就地改成實際金額。數字與標籤由 TradeService 算好。 */-->
 		<section class="panel" th:unless="${#lists.isEmpty(dividendRecords)}" aria-label="最近的配息">
 			<h2>最近的配息</h2>
-			<p class="muted">和存摺或券商對帳單不一樣，按「✎ 改」填實際入帳；改成一樣的也會標「實際」，表示已經對過。</p>
+			<p class="muted">和存摺或券商對帳單不一樣，按「對帳」填實際入帳；改成一樣的也會標「實際」，表示已經對過。</p>
 			<div class="table-scroll">
 				<table class="table">
 					<thead><tr><th>入帳日</th><th>股票</th><th class="num">系統算</th><th class="num">入帳金額</th><th class="num">差額</th><th>狀態</th><th></th></tr></thead>
@@ -237,14 +290,15 @@
 						<td class="num" th:text="${@money.plain(t.amount())}">58,833</td>
 						<td th:text="${t.accountName()}">玉山交割戶</td>
 						<td class="actions">
-							<th:block th:unless="${t.voided()}">
-								<th:block th:if="${t.actual() != null}"><button th:replace="~{fragments/actual-amount :: toggle(|trade-edit-${t.id()}|, |${t.date()} ${t.code()} ${t.typeLabel()}|)}"></button></th:block>
-								<a th:unless="${t.typeLabel() == '分割'}" th:href="@{/stocks/trades/{id}/edit(id=${t.id()})}">修改</a>
-								<form class="inline-form inline-form-compact" method="post" th:action="@{/stocks/trades/{id}/void(id=${t.id()})}"
-										data-confirm="確定要作廢這筆交易嗎？自動記的現金異動也會一起作廢，但會留下紀錄。">
-									<button type="submit" class="btn btn-link" data-busy-text="作廢中…">作廢</button>
+							<span class="row-actions" th:unless="${t.voided()}" th:with="what=|${t.date()} ${t.code()} ${t.typeLabel()}|">
+								<th:block th:if="${t.actual() != null}"><button th:replace="~{fragments/actual-amount :: toggle(|trade-edit-${t.id()}|, ${what})}"></button></th:block>
+								<th:block th:unless="${t.typeLabel() == '分割'}"><a th:replace="~{fragments/icons :: edit(@{/stocks/trades/{id}/edit(id=${t.id()})}, ${what})}"></a></th:block>
+								<form method="post" th:action="@{/stocks/trades/{id}/void(id=${t.id()})}"
+										data-confirm="確定要作廢這筆交易嗎？自動記的現金異動也會一起作廢，但會留下紀錄。" data-reason-prompt="作廢原因（可不填）：">
+									<input type="hidden" name="reason">
+									<button th:replace="~{fragments/icons :: void(${what})}"></button>
 								</form>
-							</th:block>
+							</span>
 						</td>
 					</tr>
 					<!--/* 照對帳單改手續費、證交稅（賣出還有實際入帳）：整列展開 */-->

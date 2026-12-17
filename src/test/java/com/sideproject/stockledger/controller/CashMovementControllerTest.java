@@ -262,6 +262,41 @@ class CashMovementControllerTest {
 			.andExpect(content().string(containsString("差 +1")));
 	}
 
+	/** 資金來源頁的剩餘本金對帳（DR-092 第 3 階段，只引導補記）：一樣、銀行比較少（帶去記還本、金額先填好）、打錯字；不寫任何東西。 */
+	@Test
+	@WithUserDetails(value = "mc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void principalCheckOnFundingPage() throws Exception {
+		Long loanId = creditLoan("mc-amy");
+		long ledger = 400000 - jdbc.queryForObject("SELECT COALESCE(SUM(amount), 0) FROM cash_movement WHERE loan_id = ? "
+				+ "AND type = 'LOAN_PRINCIPAL' AND voided = FALSE", Long.class, loanId);
+		int before = movementCount();
+
+		mvc.perform(get("/funding"))
+			.andExpect(content().string(containsString("aria-controls=\"principal-check-" + loanId + "\"")));
+		mvc.perform(get("/funding").param("check", loanId.toString()).param("bankRemaining", String.valueOf(ledger)))
+			.andExpect(content().string(containsString("帳上和銀行都是")));
+		mvc.perform(get("/funding").param("check", loanId.toString()).param("bankRemaining", String.valueOf(ledger - 1000)))
+			.andExpect(content().string(containsString("銀行比帳上少 1,000 元")))
+			.andExpect(content().string(containsString("/funding/" + loanId + "/repay?amount=1000")))
+			.andExpect(content().string(containsString("/assets/movements?loan=" + loanId)));
+		mvc.perform(get("/funding").param("check", loanId.toString()).param("bankRemaining", "abc"))
+			.andExpect(content().string(containsString("請填銀行 App 上的剩餘本金")));
+		mvc.perform(get("/funding/{id}/repay", loanId).param("amount", "1000"))
+			.andExpect(content().string(containsString("value=\"1000\"")));
+
+		assertThat(movementCount()).isEqualTo(before);
+	}
+
+	/** 別人的借款不能對帳。 */
+	@Test
+	@WithUserDetails(value = "mc-ben", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void otherUsersPrincipalCheckIs404() throws Exception {
+		Long loanId = creditLoan("mc-amy");
+
+		mvc.perform(get("/funding").param("check", loanId.toString()).param("bankRemaining", "1"))
+			.andExpect(status().isNotFound());
+	}
+
 	/** 別人的借款利息改不到。 */
 	@Test
 	@WithUserDetails(value = "mc-ben", setupBefore = TestExecutionEvent.TEST_EXECUTION)

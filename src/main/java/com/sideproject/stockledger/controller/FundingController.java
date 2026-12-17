@@ -101,10 +101,32 @@ public class FundingController {
 		return LoanOrigin.values();
 	}
 
+	/** check、bankRemaining：剩餘本金對帳（DR-092 第 3 階段），結果顯示在那張借款卡片裡。 */
 	@GetMapping("/funding")
-	public String index(Model model) {
+	public String index(@RequestParam(required = false) Long check,
+			@RequestParam(required = false) String bankRemaining, Model model) {
 		model.addAttribute("view", loans.fundingView());
+		if (check != null) {
+			model.addAttribute("checkLoan", check);
+			model.addAttribute("checkInput", bankRemaining);
+			try {
+				model.addAttribute("principalCheck", loans.principalCheck(check, wholeAmount(bankRemaining)));
+			}
+			catch (LoanValidationException ex) {
+				model.addAttribute("principalCheckError", ex.getMessage());
+			}
+		}
 		return "funding/index";
+	}
+
+	/** 打錯的數字當成沒填（Service 會說「請填銀行 App 上的剩餘本金」）。 */
+	private static BigDecimal wholeAmount(String text) {
+		try {
+			return text == null || text.isBlank() ? null : new BigDecimal(text.strip().replace(",", ""));
+		}
+		catch (NumberFormatException ex) {
+			return null;
+		}
 	}
 
 	// ---------- 新增、修改 ----------
@@ -330,14 +352,17 @@ public class FundingController {
 
 	// ---------- 還本、再動撥 ----------
 
+	/** amount：從剩餘本金對帳帶過來的差額（DR-092 第 3 階段），先填好；沒有就照預設。 */
 	@GetMapping("/funding/{id}/repay")
-	public String newRepay(@PathVariable Long id, Model model, HttpSession session) {
-		return principalForm(id, false, model, session);
+	public String newRepay(@PathVariable Long id, @RequestParam(required = false) BigDecimal amount, Model model,
+			HttpSession session) {
+		return principalForm(id, false, amount, model, session);
 	}
 
 	@GetMapping("/funding/{id}/redraw")
-	public String newRedraw(@PathVariable Long id, Model model, HttpSession session) {
-		return principalForm(id, true, model, session);
+	public String newRedraw(@PathVariable Long id, @RequestParam(required = false) BigDecimal amount, Model model,
+			HttpSession session) {
+		return principalForm(id, true, amount, model, session);
 	}
 
 	@PostMapping("/funding/{id}/repay")
@@ -354,12 +379,16 @@ public class FundingController {
 		return savePrincipal(id, true, form, result, formToken, session, model, redirect);
 	}
 
-	private String principalForm(Long id, boolean redraw, Model model, HttpSession session) {
+	private String principalForm(Long id, boolean redraw, BigDecimal amount, Model model, HttpSession session) {
 		Loan loan = loans.find(id);
 		model.addAttribute("loan", loan);
 		model.addAttribute("redraw", redraw);
-		model.addAttribute("form", redraw ? new PrincipalForm(loans.today(), null, loan.getPayAccountId())
-				: loans.repayDefaults(id));
+		PrincipalForm form = redraw ? new PrincipalForm(loans.today(), null, loan.getPayAccountId())
+				: loans.repayDefaults(id);
+		if (amount != null && amount.signum() > 0) {
+			form = new PrincipalForm(form.date(), amount, form.accountId(), form.interest());
+		}
+		model.addAttribute("form", form);
 		model.addAttribute("formToken", tokens.issue(session));
 		return PRINCIPAL_FORM;
 	}

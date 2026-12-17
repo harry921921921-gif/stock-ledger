@@ -289,6 +289,32 @@ class StockControllerTest {
 		assertThat(jdbc.queryForObject("SELECT fee FROM trade WHERE id = ?", Long.class, id)).isEqualTo(fee);
 	}
 
+	/** 持股股數對帳（DR-092 第 4 階段）：一樣、少記（列出漏記的配股）、打錯字；不寫任何東西。 */
+	@Test
+	@WithUserDetails(value = "sc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void sharesCheck() throws Exception {
+		buy();
+		jdbc.update("UPDATE trade SET trade_date = ?", today.minusDays(30));
+		Long stockId = jdbc.queryForObject("SELECT id FROM stock WHERE code = '0056'", Long.class);
+		jdbc.update("INSERT INTO dividend (stock_id, ex_date, cash_per_share, stock_ratio, updated_at) VALUES (?, ?, 1, 0.05, NOW())",
+				stockId, today.minusDays(10));
+		int trades = jdbc.queryForObject("SELECT COUNT(*) FROM trade", Integer.class);
+
+		mvc.perform(get("/stocks"))
+			.andExpect(content().string(containsString("id=\"shares-check-" + stockId + "\" hidden")));
+		mvc.perform(get("/stocks").param("check", "0056").param("brokerShares", "1,000"))
+			.andExpect(content().string(containsString("帳上和券商都是 1,000 股")));
+		mvc.perform(get("/stocks").param("check", "0056").param("brokerShares", "1050"))
+			.andExpect(content().string(not(containsString("id=\"shares-check-" + stockId + "\" hidden"))))
+			.andExpect(content().string(containsString("帳上少記 50 股")))
+			.andExpect(content().string(containsString(today.minusDays(10) + " 除權有配股（每股 0.05）")))
+			.andExpect(content().string(containsString("type=STOCK_DIVIDEND&amp;code=0056")));
+		mvc.perform(get("/stocks").param("check", "0056").param("brokerShares", "abc"))
+			.andExpect(content().string(containsString("請填券商庫存股數")));
+
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade", Integer.class)).isEqualTo(trades);
+	}
+
 	/** 預估年配息改成展開式（DR-093）：格子只有數字和 ▸，展開列（預設收起）有下次配息、次數來源、最近除息。 */
 	@Test
 	@WithUserDetails(value = "sc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
