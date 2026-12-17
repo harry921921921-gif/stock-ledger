@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import com.sideproject.stockledger.security.AppUserDetails;
 import com.sideproject.stockledger.security.DemoAccount;
 import com.sideproject.stockledger.service.AutoSplitService;
+import com.sideproject.stockledger.service.CashFlowService;
 import com.sideproject.stockledger.service.OnboardingService;
 import com.sideproject.stockledger.service.OverviewService;
 
@@ -24,10 +25,13 @@ public class HomeController {
 	private final OnboardingService onboarding;
 	private final AutoSplitService autoSplits;
 
+	private final CashFlowService cashFlow;
+
 	private final DemoAccount demo;
 
 	public HomeController(OverviewService overview, OnboardingService onboarding, AutoSplitService autoSplits,
-			DemoAccount demo) {
+			CashFlowService cashFlow, DemoAccount demo) {
+		this.cashFlow = cashFlow;
 		this.autoSplits = autoSplits;
 		this.onboarding = onboarding;
 		this.overview = overview;
@@ -54,6 +58,8 @@ public class HomeController {
 		// 先補記分割公告（DR-072），淨資產與持股才會是分割後的數字
 		autoSplits.applyPending();
 		model.addAttribute("view", overview.view(month));
+		// 未來 12 個月最緊的月份（現金流）；沒有任何預計進出時是 null，小卡不顯示
+		model.addAttribute("tightest", cashFlow.tightestMonth().orElse(null));
 		return "overview/index";
 	}
 

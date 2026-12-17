@@ -6,6 +6,7 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -23,6 +24,7 @@ import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.sideproject.stockledger.calculator.CashFlowCalculator;
 import com.sideproject.stockledger.calculator.DividendScheduleCalculator;
 import com.sideproject.stockledger.calculator.DividendScheduleCalculator.ExDividend;
 import com.sideproject.stockledger.calculator.FeeCalculator;
@@ -1105,9 +1107,7 @@ public class TradeService {
 				continue;
 			}
 			long shares = PortfolioCalculator.sharesOn(events, d.getStockId(), d.getExDate().minusDays(1));
-			boolean recorded = received.stream()
-				.anyMatch(m -> d.getStockId().equals(m.getStockId()) && !m.getMovementDate().isBefore(d.getExDate()));
-			if (shares <= 0 || recorded) {
+			if (shares <= 0 || dividendRecorded(received, d)) {
 				continue;
 			}
 			BigDecimal gross = StockMetricsCalculator.cashDividend(shares, d.getCashPerShare());
@@ -1118,6 +1118,171 @@ public class TradeService {
 					trim(d.getCashPerShare()), gross, nhi, gross.subtract(nhi)));
 		}
 		return result;
+	}
+
+	/** 現金流的預估：和已公告的發放日（或除息日）差在這幾天內，就當作同一次配息，不重複列（現金流設計文件 6.1）。 */
+	static final int SAME_DIVIDEND_DAYS = 45;
+
+	/** 現金流的預估：看過去這幾天的配息歷史。 */
+	static final int DIVIDEND_HISTORY_DAYS = 365;
+
+	/**
+	 * 現金流頁（現金流設計文件 6.1）：from 到 through 月底預計入帳的配息（扣二代健保）。
+	 * <ul>
+	 * <li>已公告：發放日在期間內。股數：還沒除息用今天的持股，已經除息用除息前一天的持股（除息後賣掉的照樣領）；
+	 * 已經記了入帳的不列（和「已除息、還沒記入帳的配息」同一個判斷）。</li>
+	 * <li>預估（今天有持股的才算）：過去一年的每一次配息往後推一年（發放日；沒有發放日用除息日那個月的 1 號，
+	 * 但不早於 from）。每一筆有發放日的公告擋掉離它最近的一筆預估（相差在 {@link #sameDividendWindow} 天內）。
+	 * 金額 ＝ 最近一次的每股現金股利 × 今天持股，二代健保照最近一次除息日的費率。</li>
+	 * </ul>
+	 */
+	@Transactional(readOnly = true)
+	public List<CashFlowCalculator.Line> dividendCashFlowLines(LocalDate from, YearMonth through) {
+		Long userId = currentUser.id();
+		LocalDate today = today();
+		LocalDate end = through.atEndOfMonth();
+		Map<Long, Long> held = portfolioOf(userId).positions().values().stream()
+			.filter(p -> p.shares() > 0)
+			.collect(Collectors.toMap(Position::stockId, Position::shares));
+		List<TradeEvent> events = activeTradeEvents(userId);
+		// 今天有持股的，加上以前有過交易的（除息後才賣掉的，已公告的配息照樣領）
+		Set<Long> stockIds = new HashSet<>(held.keySet());
+		events.forEach(t -> stockIds.add(t.stockId()));
+		if (stockIds.isEmpty()) {
+			return List.of();
+		}
+		List<CashMovement> received = movements.findByUserIdAndTypeAndVoidedFalse(userId, CashMovementType.DIVIDEND);
+		Map<Long, Stock> stockById = stocks.findByIdIn(new ArrayList<>(stockIds)).stream()
+			.collect(Collectors.toMap(Stock::getId, s -> s));
+		Map<Long, List<Dividend>> allByStock = dividends.findByStockIdInOrderByExDateDesc(stockIds).stream()
+			.collect(Collectors.groupingBy(Dividend::getStockId, LinkedHashMap::new, Collectors.toList()));
+		List<CashFlowCalculator.Line> lines = new ArrayList<>();
+		for (Map.Entry<Long, List<Dividend>> e : allByStock.entrySet()) {
+			Stock stock = stockById.get(e.getKey());
+			long sharesNow = held.getOrDefault(e.getKey(), 0L);
+			List<Dividend> all = e.getValue();
+			// 有現金股利的（新的在前）；配股比例另外從全部的除權息找
+			List<Dividend> notices = all.stream()
+				.filter(d -> d.getCashPerShare() != null && d.getCashPerShare().signum() > 0)
+				.toList();
+			if (notices.isEmpty()) {
+				continue;
+			}
+			// 已公告
+			for (Dividend d : notices) {
+				LocalDate pay = d.getPayDate();
+				if (pay == null || pay.isBefore(from) || pay.isAfter(end)) {
+					continue;
+				}
+				long shares = d.getExDate().isAfter(today) ? sharesNow
+						: PortfolioCalculator.sharesOn(events, d.getStockId(), d.getExDate().minusDays(1));
+				if (shares <= 0 || dividendRecorded(received, d)) {
+					continue;
+				}
+				lines.add(dividendLine(stock, pay, shares, d.getExDate(), d.getCashPerShare(), all, false));
+			}
+			if (sharesNow > 0) {
+				lines.addAll(estimatedDividends(stock, notices, all, sharesNow, from, through, today));
+			}
+		}
+		return lines;
+	}
+
+	/** 一筆預估：去年那次配息 source，推到今年的 date。 */
+	private record Projected(Dividend source, LocalDate date) {
+	}
+
+	/** 預估：最近一次（除息日最晚的）每股現金股利 × 今天持股；已經公告的那幾次不列。 */
+	private List<CashFlowCalculator.Line> estimatedDividends(Stock stock, List<Dividend> notices, List<Dividend> all,
+			long sharesNow, LocalDate from, YearMonth through, LocalDate today) {
+		LocalDate historyFrom = today.minusDays(DIVIDEND_HISTORY_DAYS);
+		List<Projected> candidates = new ArrayList<>();
+		for (Dividend d : notices) {
+			LocalDate past = d.getPayDate() != null ? d.getPayDate() : d.getExDate();
+			if (past.isAfter(today) || past.isBefore(historyFrom)) {
+				continue;
+			}
+			LocalDate projected = d.getPayDate() != null ? d.getPayDate().plusYears(1)
+					: YearMonth.from(d.getExDate().plusYears(1)).atDay(1);
+			YearMonth month = YearMonth.from(projected);
+			if (month.isBefore(YearMonth.from(from)) || month.isAfter(through)
+					|| (d.getPayDate() != null && projected.isBefore(from))) {
+				continue;
+			}
+			candidates.add(new Projected(d, projected.isBefore(from) ? from : projected));
+		}
+		// 每一筆有發放日的公告，擋掉離它最近、還沒被擋的一筆預估
+		int window = sameDividendWindow(stock, all, today);
+		Set<Projected> suppressed = new HashSet<>();
+		for (Dividend n : notices) {
+			if (n.getPayDate() == null) {
+				continue;
+			}
+			candidates.stream()
+				.filter(c -> c.source() != n && !suppressed.contains(c))
+				.map(c -> Map.entry(c, distance(n, c, window)))
+				.filter(x -> x.getValue() >= 0)
+				.min(Comparator.comparingLong(Map.Entry::getValue))
+				.ifPresent(x -> suppressed.add(x.getKey()));
+		}
+		Dividend latest = notices.get(0);
+		return candidates.stream()
+			.filter(c -> !suppressed.contains(c))
+			.map(c -> dividendLine(stock, c.date(), sharesNow, latest.getExDate(), latest.getCashPerShare(), all, true))
+			.toList();
+	}
+
+	/**
+	 * 「同一次配息」的天數：min(45, 365 ÷ (2 × 年配息次數))，月配息約 15 天，下個月的預估才不會被這個月的公告擋掉。
+	 * 年配息次數用股票頁手動設定的，沒設定用過去一年實際除息的次數；都沒有用 45。
+	 */
+	private static int sameDividendWindow(Stock stock, List<Dividend> all, LocalDate today) {
+		Integer times = stock.getDividendsPerYear();
+		if (times == null) {
+			times = DividendScheduleCalculator.timesPerYear(all.stream()
+				.map(d -> new ExDividend(d.getExDate(), d.getCashPerShare(), d.getPayDate()))
+				.toList(), today);
+		}
+		if (times == null || times <= 0) {
+			return SAME_DIVIDEND_DAYS;
+		}
+		return Math.min(SAME_DIVIDEND_DAYS, DIVIDEND_HISTORY_DAYS / (2 * times));
+	}
+
+	/**
+	 * 公告 n 和預估 c 相差幾天：發放日和推算的日子、或除息日和去年除息日一年後，取在 window 天內的較小者；
+	 * 都超過 window 回傳 −1（不是同一次配息）。
+	 */
+	private static long distance(Dividend n, Projected c, int window) {
+		LocalDate projectedPay = c.source().getPayDate() != null ? c.source().getPayDate().plusYears(1) : null;
+		long best = -1;
+		if (projectedPay != null) {
+			long pay = Math.abs(ChronoUnit.DAYS.between(n.getPayDate(), projectedPay));
+			if (pay <= window) {
+				best = pay;
+			}
+		}
+		long ex = Math.abs(ChronoUnit.DAYS.between(n.getExDate(), c.source().getExDate().plusYears(1)));
+		if (ex <= window && (best < 0 || ex < best)) {
+			best = ex;
+		}
+		return best;
+	}
+
+	/** 這次除息已經記了入帳：這檔股票有入帳日在除息日以後（含）的配息（配息建議、現金流共用）。 */
+	private static boolean dividendRecorded(List<CashMovement> received, Dividend d) {
+		return received.stream()
+			.anyMatch(m -> d.getStockId().equals(m.getStockId()) && !m.getMovementDate().isBefore(d.getExDate()));
+	}
+
+	/** 一筆配息：應領 − 二代健保（除息日當時的費率，同一次配股照實際面額，DR-097）。 */
+	private CashFlowCalculator.Line dividendLine(Stock stock, LocalDate date, long shares, LocalDate exDate,
+			BigDecimal cashPerShare, List<Dividend> notices, boolean estimate) {
+		BigDecimal amount = netDividend(exDate, cashPerShare, stockRatioOn(notices, exDate), stock.parValueForNhi(),
+				shares);
+		return new CashFlowCalculator.Line(date, CashFlowCalculator.Category.DIVIDEND, amount, null, estimate,
+				stock.getCode() + " 配息 · " + money.plain(BigDecimal.valueOf(shares)) + " 股 × "
+						+ trim(cashPerShare).toPlainString());
 	}
 
 

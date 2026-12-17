@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" xmlns:th="http://www.thymeleaf.org">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>現金流 · 台股資產帳本</title>
+	<link rel="stylesheet" th:href="@{/css/app.css}">
+	<script th:src="@{/js/app.js}" defer></script>
+</head>
+<body>
+<!-- 現金流（現金流設計文件第 7 節）。每個月的數字、結餘是否為負都由 CashFlowService／CashFlowCalculator 算好，這裡只負責顯示。 -->
+<div class="app" th:with="v=${view}">
+	<aside th:replace="~{fragments/layout :: sidebar('cashflow')}"></aside>
+	<main class="content">
+		<div class="page-header">
+			<div>
+				<h1>現金流</h1>
+				<p class="muted">未來 12 個月實際進出帳戶的錢。<span class="amount-tag amount-estimate">虛線框</span>是預估；點月份前面的 ▸ 看明細。</p>
+			</div>
+		</div>
+
+		<section class="stat-grid" aria-label="關鍵數字">
+			<div class="stat-card">
+				<span class="stat-label">最緊的月份</span>
+				<span class="stat-value" th:text="${v.tightest().month()}">2027-07</span>
+				<span class="stat-note" th:classappend="${v.tightest().shortfall()} ? 'cash-short'"
+						th:text="|結餘 ${@money.plain(v.tightest().balance())}|">結餘 -100,000</span>
+			</div>
+			<div class="stat-card">
+				<span class="stat-label">一年配息 ／ 借款利息</span>
+				<span class="stat-value mono">
+					<span th:text="${@money.plain(v.dividendTotal())}">80,000</span>
+					／
+					<span th:text="${@money.plain(v.interestTotal())}">36,000</span>
+				</span>
+			</div>
+			<div class="stat-card">
+				<span class="stat-label">配息是利息的</span>
+				<span class="stat-value" th:text="${v.coveragePercent() != null} ? |${v.coveragePercent()}%| : '—'">222%</span>
+			</div>
+		</section>
+
+		<section class="panel" aria-label="每月現金流">
+			<div class="table-scroll">
+				<table class="table">
+					<thead>
+					<tr><th>月份</th><th class="num">配息</th><th class="num">固定收入</th><th class="num">借款</th><th class="num">固定支出</th><th class="num">結餘</th></tr>
+					</thead>
+					<tbody th:each="m, st : ${v.months()}">
+					<tr>
+						<td class="mono">
+							<button type="button" class="expand-toggle" aria-expanded="false"
+									th:attr="aria-controls=|cashflow-detail-${st.index}|,aria-label=|展開 ${m.month()} 明細|">▸</button>
+							<span th:text="${m.month()}">2026-12</span>
+							<small class="muted" th:if="${m.month() == v.currentMonth()}">今天以後</small>
+						</td>
+						<td class="num mono" th:classappend="${m.dividend().signum() == 0} ? 'muted'" th:text="${@money.plain(m.dividend())}">0</td>
+						<td class="num mono" th:classappend="${m.income().signum() == 0} ? 'muted'" th:text="${@money.plain(m.income())}">0</td>
+						<td class="num mono" th:classappend="${m.loan().signum() == 0} ? 'muted'" th:text="${@money.plain(m.loan())}">0</td>
+						<td class="num mono" th:classappend="${m.expense().signum() == 0} ? 'muted'" th:text="${@money.plain(m.expense())}">0</td>
+						<td class="num mono" th:classappend="${m.shortfall()} ? 'cash-short' : (${m.balance().signum() == 0} ? 'muted')">
+							<span th:text="${@money.plain(m.balance())}">0</span>
+							<span th:if="${m.shortfall()}">不夠</span>
+						</td>
+					</tr>
+					<tr class="detail-row" th:id="|cashflow-detail-${st.index}|" hidden>
+						<td colspan="6">
+							<p class="muted small" th:if="${#lists.isEmpty(m.lines())}">這個月沒有預計進出</p>
+							<table class="table" th:unless="${#lists.isEmpty(m.lines())}">
+								<tbody>
+								<tr th:each="l : ${m.lines()}">
+									<td class="mono" th:text="${l.date()}">2026-12-25</td>
+									<td th:text="${l.label()}">玉山質押 利息</td>
+									<td class="num mono">
+										<span th:classappend="${l.estimate()} ? 'amount-tag amount-estimate'" th:text="${@money.signed(l.amount())}">-1,000</span>
+									</td>
+								</tr>
+								</tbody>
+							</table>
+						</td>
+					</tr>
+					</tbody>
+					<tfoot>
+					<tr>
+						<th>12 個月合計</th>
+						<th class="num mono" th:text="${@money.plain(v.total().dividend())}">0</th>
+						<th class="num mono" th:text="${@money.plain(v.total().income())}">0</th>
+						<th class="num mono" th:text="${@money.plain(v.total().loan())}">0</th>
+						<th class="num mono" th:text="${@money.plain(v.total().expense())}">0</th>
+						<th class="num mono" th:classappend="${v.total().shortfall()} ? 'cash-short'">
+							<span th:text="${@money.plain(v.total().balance())}">0</span>
+							<span th:if="${v.total().shortfall()}">不夠</span>
+						</th>
+					</tr>
+					</tfoot>
+				</table>
+			</div>
+		</section>
+	</main>
+</div>
+</body>
+</html>

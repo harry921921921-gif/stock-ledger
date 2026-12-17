@@ -541,6 +541,7 @@ h3.sub { font-size: 13px; font-weight: 400; margin: 0 0 10px; }
 .detail-grid > div { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
 .detail-label { font-size: 12px; color: var(--muted); }
 .detail-note { font-size: 12px; color: var(--muted); }
+.cash-short { color: var(--call); }
 .amount-estimate { background: transparent; color: var(--muted); border: 1px dashed var(--muted); }
 @media (max-width: 720px) { .detail-grid { grid-template-columns: 1fr; } }
 

@@ -25,6 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.interceptor.TransactionAspectSupport;
 
 import com.sideproject.stockledger.calculator.AccountMaintenanceCalculator;
+import com.sideproject.stockledger.calculator.CashFlowCalculator;
 import com.sideproject.stockledger.calculator.ChartScaleCalculator;
 import com.sideproject.stockledger.calculator.DailyInterestCalculator;
 import com.sideproject.stockledger.calculator.Installment;
@@ -1414,6 +1415,103 @@ public class LoanService {
 	}
 
 	/**
+	 * 現金流頁（現金流設計文件 6.3）：登入者每筆沒還清、沒作廢的借款，from 到 through 月底預計要付的錢（負數），
+	 * interest 是其中的利息。自動記帳的期數（每月扣款、每月繳息）只列扣款日晚於今天的，今天以前的已經在全部異動裡。
+	 */
+	@Transactional(readOnly = true)
+	public List<CashFlowCalculator.Line> cashFlowLines(LocalDate from, YearMonth through) {
+		LocalDate today = today();
+		LocalDate end = through.atEndOfMonth();
+		List<CashFlowCalculator.Line> lines = new ArrayList<>();
+		for (Loan loan : listMine()) {
+			LoanFacts f = facts.read(loan);
+			if (f.repaid(today)) {
+				continue;
+			}
+			switch (loan.repaymentMethodOrLegacy()) {
+				case MONTHLY_FIXED -> monthlyFixedLines(f, from, end, today, lines);
+				case INTEREST_ONLY -> interestOnlyLines(f, from, end, today, lines);
+				case BULLET -> bulletLines(f, from, end, today, lines);
+			}
+		}
+		return lines;
+	}
+
+	/** 每月固定還款：資金來源頁同一份攤還表，每期一筆 −(本金＋利息)。 */
+	private static void monthlyFixedLines(LoanFacts f, LocalDate from, LocalDate end, LocalDate today,
+			List<CashFlowCalculator.Line> out) {
+		for (Installment i : upcomingInstallments(f, today)) {
+			if (i.dueDate().isBefore(from) || i.dueDate().isAfter(end)) {
+				continue;
+			}
+			out.add(loanLine(i.dueDate(), i.principal().add(i.interest()), i.interest(),
+					f.loan().getName() + " 每月扣款"));
+		}
+	}
+
+	/**
+	 * 每月繳息、到期還本：每個繳息日一筆利息（和資金來源頁「下次要繳」同一個算法），到期那天再一筆剩餘本金。
+	 * 到期日不是繳息日時，最後一段利息在到期那天付（和自動記帳在還清當天記最後一期同一個規則）。
+	 * 已經過期還沒還：本金和到今天為止還沒繳的利息列在 from，說明「已經過期」。
+	 */
+	private void interestOnlyLines(LoanFacts f, LocalDate from, LocalDate end, LocalDate today,
+			List<CashFlowCalculator.Line> out) {
+		Loan loan = f.loan();
+		LocalDate due = loan.getDueDate();
+		BigDecimal remaining = whole(f.remaining(today));
+		if (due != null && due.isBefore(from)) {
+			BigDecimal interest = interestBetween(f, f.lastInterestPaidBefore(today.plusDays(1)), today);
+			out.add(loanLine(from, remaining.add(interest), interest, loan.getName() + " 到期還本（已經過期）"));
+			return;
+		}
+		LocalDate pay = nextPayDate(loan, today);
+		LocalDate previous = f.lastInterestPaidBefore(pay);
+		while (!pay.isAfter(end) && (due == null || !pay.isAfter(due))) {
+			BigDecimal interest = interestBetween(f, previous, pay);
+			if (!pay.isBefore(from) && interest.signum() > 0) {
+				out.add(loanLine(pay, interest, interest, loan.getName() + " 每月繳息"));
+			}
+			previous = pay;
+			pay = nextPayDate(loan, pay);
+		}
+		if (due != null && !due.isAfter(end)) {
+			if (previous.isBefore(due)) {
+				BigDecimal interest = interestBetween(f, previous, due);
+				if (interest.signum() > 0) {
+					out.add(loanLine(due, interest, interest, loan.getName() + " 到期前最後一段利息"));
+				}
+			}
+			out.add(loanLine(due, remaining, null, loan.getName() + " 到期還本"));
+		}
+	}
+
+	/**
+	 * 到期一次還本金＋利息：到期那天一筆「到期要還」（和資金來源頁同一個數字）。已經過期的列在 from；
+	 * 到期在 through 月底以後的不列金額，只列期間內的應計利息（一年合計的利息才不會漏掉）。
+	 */
+	private void bulletLines(LoanFacts f, LocalDate from, LocalDate end, LocalDate today,
+			List<CashFlowCalculator.Line> out) {
+		Loan loan = f.loan();
+		LocalDate due = loan.getDueDate();
+		if (due.isAfter(end)) {
+			BigDecimal interest = interestBetween(f, from, end.plusDays(1));
+			out.add(new CashFlowCalculator.Line(end, CashFlowCalculator.Category.LOAN, BigDecimal.ZERO, interest, false,
+					loan.getName() + " 利息 " + money.plain(interest) + "（期間內不到期，只算利息）"));
+			return;
+		}
+		BigDecimal principal = whole(f.remaining(today));
+		BigDecimal interest = bulletInterestAtDue(f, today);
+		boolean overdue = due.isBefore(from);
+		out.add(loanLine(overdue ? from : due, principal.add(interest), interest, loan.getName() + " 到期：本金 "
+				+ money.plain(principal) + "＋利息 " + money.plain(interest) + (overdue ? "（已經過期）" : "")));
+	}
+
+	/** 借款的一筆：amount 是要付的錢（正數），存成負數。 */
+	private static CashFlowCalculator.Line loanLine(LocalDate date, BigDecimal pay, BigDecimal interest, String label) {
+		return new CashFlowCalculator.Line(date, CashFlowCalculator.Category.LOAN, pay.negate(), interest, false, label);
+	}
+
+	/**
 	 * 券商整戶維持率（DR-074）：還沒還清、算得出維持率的質押合計。門檻取各筆中最高的（往保守方向）。
 	 * 假設所有質押在同一個券商帳戶（使用者 2026-11-26 確認前的預設）。
 	 */
@@ -1500,9 +1598,7 @@ public class LoanService {
 		BigDecimal nextAmount = null;
 		Integer periodsLeft = null;
 		if (!paidOff && loan.getRepaymentMethod() == RepaymentMethod.MONTHLY_FIXED) {
-			List<Installment> upcoming = InstallmentCalculator.schedule(f.installmentInput()).stream()
-				.filter(i -> i.dueDate().isAfter(today))
-				.toList();
+			List<Installment> upcoming = upcomingInstallments(f, today);
 			periodsLeft = upcoming.size();
 			if (!upcoming.isEmpty()) {
 				nextDue = upcoming.get(0).dueDate();
@@ -1511,9 +1607,7 @@ public class LoanService {
 		}
 		else if (!paidOff && loan.getRepaymentMethod() == RepaymentMethod.INTEREST_ONLY) {
 			nextDue = nextPayDate(loan, today);
-			LocalDate from = f.lastInterestPaidBefore(nextDue);
-			nextAmount = DailyInterestCalculator.roundUp(
-					DailyInterestCalculator.interest(f.startBalance(), f.principalChanges(), f.rates(), from, nextDue));
+			nextAmount = interestBetween(f, f.lastInterestPaidBefore(nextDue), nextDue);
 		}
 		// 依還款方式的到期資訊（spec 4.8a-5、4.8a-8）
 		BigDecimal monthlyPayment = null;
@@ -1525,13 +1619,8 @@ public class LoanService {
 			monthlyPayment = PaymentChange.amountOn(f.payments(), today).map(LoanService::whole).orElse(nextAmount);
 		}
 		if (loan.getRepaymentMethod() == RepaymentMethod.BULLET && !paidOff) {
-			LocalDate from = f.lastInterestPaidBefore(today);
-			accrued = DailyInterestCalculator.roundUp(
-					DailyInterestCalculator.interest(f.startBalance(), f.principalChanges(), f.rates(), from, today));
-			// 已經過期還沒還：利息算到今天（審查 M-3）
-			LocalDate until = today.isAfter(dueDate) ? today : dueDate;
-			amountAtDue = whole(remaining).add(DailyInterestCalculator.roundUp(DailyInterestCalculator
-				.interest(f.startBalance(), f.principalChanges(), f.rates(), from, until)));
+			accrued = interestBetween(f, f.lastInterestPaidBefore(today), today);
+			amountAtDue = whole(remaining).add(bulletInterestAtDue(f, today));
 		}
 		else if (loan.getRepaymentMethod() == RepaymentMethod.INTEREST_ONLY && dueDate != null && !paidOff) {
 			amountAtDue = whole(remaining);
@@ -1711,6 +1800,29 @@ public class LoanService {
 			}
 			m = m.plusMonths(1);
 		}
+	}
+
+	/** 每月固定還款還沒到的期數（扣款日晚於今天；今天以前的已經自動記帳）。資金來源頁與現金流共用。 */
+	private static List<Installment> upcomingInstallments(LoanFacts f, LocalDate today) {
+		return InstallmentCalculator.schedule(f.installmentInput()).stream()
+			.filter(i -> i.dueDate().isAfter(today))
+			.toList();
+	}
+
+	/** from（含）到 toExclusive（不含）的按日計息，無條件進位到元（spec 第 5 節）。 */
+	private static BigDecimal interestBetween(LoanFacts f, LocalDate from, LocalDate toExclusive) {
+		return DailyInterestCalculator.roundUp(
+				DailyInterestCalculator.interest(f.startBalance(), f.principalChanges(), f.rates(), from, toExclusive));
+	}
+
+	/**
+	 * 到期一次還本金＋利息：到期時要付的利息（上次付息到到期日）；已經過期還沒還，利息算到今天（審查 M-3）。
+	 * 資金來源頁「到期要還」的利息部分，現金流用同一個數字。
+	 */
+	private static BigDecimal bulletInterestAtDue(LoanFacts f, LocalDate today) {
+		LocalDate due = f.loan().getDueDate();
+		LocalDate until = today.isAfter(due) ? today : due;
+		return interestBetween(f, f.lastInterestPaidBefore(today), until);
 	}
 
 	/** 一筆借款某個月的利息（保留 10 位），含這個月記的開辦費（借款成本，DR-048）。 */
