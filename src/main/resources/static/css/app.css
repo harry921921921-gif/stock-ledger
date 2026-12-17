@@ -512,3 +512,21 @@ h3.sub { font-size: 13px; font-weight: 400; margin: 0 0 10px; }
 .trend-dot.trend-assets { fill: var(--asset); }
 .trend-dot.trend-net { fill: var(--asset-2); }
 .trend-table { margin-top: 8px; }
+
+/* 用實際金額取代系統算的數字（DR-092）：灰色「系統算」、綠色「實際」；就地修改的小表單 */
+.amount-tag { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 4px; white-space: nowrap; }
+.amount-system { background: var(--surface-2); color: var(--muted); }
+.amount-actual { background: rgba(52, 211, 153, 0.14); color: var(--down); }
+.actual-edit > summary { list-style: none; cursor: pointer; min-height: 32px; display: inline-flex; align-items: center; }
+.actual-edit > summary::-webkit-details-marker { display: none; }
+.actual-edit[open] { position: relative; }
+.actual-form, .actual-revert { margin-top: 8px; padding: 12px; background: var(--surface-2); border: 1px solid var(--line-strong); border-radius: 6px; text-align: left; min-width: 300px; }
+.actual-revert { padding: 4px 12px; border-top: none; margin-top: 0; }
+.actual-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.actual-row input { width: 120px; }
+.actual-basis { border: none; padding: 0; margin: 10px 0; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.actual-basis .chip { font-size: 13px; padding: 4px 10px; border: 1px solid var(--line-strong); border-radius: 4px; cursor: pointer; }
+.actual-basis .chip:has(input:checked) { border-color: var(--accent); color: var(--accent); }
+.actual-basis input[type=radio] { accent-color: var(--accent); }
+.actual-basis input[type=text] { flex: 1 1 160px; }
+.actual-actions { display: flex; justify-content: flex-end; }

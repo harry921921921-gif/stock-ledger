@@ -89,6 +89,11 @@ public class CashMovement {
 	@Column(name = "nhi_amount", precision = 19, scale = 4)
 	private BigDecimal nhiAmount;
 
+	/** 照什麼改成實際金額（DR-092）；null＝還沒對過（V19）。 */
+	@Enumerated(EnumType.STRING)
+	@Column(name = "actual_basis", length = 20)
+	private ActualBasis actualBasis;
+
 	protected CashMovement() {
 		// JPA 需要
 	}
@@ -303,6 +308,22 @@ public class CashMovement {
 
 	public BigDecimal getNhiAmount() {
 		return nhiAmount;
+	}
+
+	/** 照存摺、對帳單等改成實際金額（DR-092）；和原本一樣也記下依據，表示已經對過。 */
+	public void confirmActual(BigDecimal actualAmount, ActualBasis basis) {
+		this.amount = actualAmount;
+		this.actualBasis = basis;
+	}
+
+	/** 改回系統算的金額，不再標「實際」。 */
+	public void revertToSystem(BigDecimal systemAmount) {
+		this.amount = systemAmount;
+		this.actualBasis = null;
+	}
+
+	public ActualBasis getActualBasis() {
+		return actualBasis;
 	}
 
 }

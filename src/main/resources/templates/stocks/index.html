@@ -143,6 +143,28 @@
 			</div>
 		</section>
 
+		<!--/* 最近的配息（DR-092 第 1 階段）：記的金額和系統算的並列，可以就地改成實際金額。數字與標籤由 TradeService 算好。 */-->
+		<section class="panel" th:unless="${#lists.isEmpty(dividendRecords)}" aria-label="最近的配息">
+			<h2>最近的配息</h2>
+			<p class="muted">和存摺或券商對帳單不一樣，按「✎ 改」填實際入帳；改成一樣的也會標「實際」，表示已經對過。</p>
+			<div class="table-scroll">
+				<table class="table">
+					<thead><tr><th>入帳日</th><th>股票</th><th class="num">系統算</th><th class="num">入帳金額</th><th class="num">差額</th><th>狀態</th><th></th></tr></thead>
+					<tbody>
+					<tr th:each="d : ${dividendRecords}" th:id="|dividend-${d.id()}|">
+						<td th:text="${d.date()}">2026-10-23</td>
+						<td th:text="${d.stockLabel()}">0056 元大高股息</td>
+						<td class="num mono muted" th:text="${@money.plain(d.systemAmount())}">25,256</td>
+						<td class="num mono" th:text="${@money.plain(d.amount())}">25,257</td>
+						<td class="num mono" th:text="${d.difference() == null or d.difference().signum() == 0} ? '' : ${@money.signed(d.difference())}">+1</td>
+						<td><span th:replace="~{fragments/actual-amount :: tag(${d.confirmed()}, ${d.statusLabel()})}">系統算</span></td>
+						<td class="actions"><details th:replace="~{fragments/actual-amount :: editor(@{/stocks/dividends/{id}/actual(id=${d.id()})}, ${d.revertible()} ? @{/stocks/dividends/{id}/revert(id=${d.id()})} : null, ${d.amount()}, ${d.systemAmount()}, |dividend-${d.id()}|)}"></details></td>
+					</tr>
+					</tbody>
+				</table>
+			</div>
+		</section>
+
 		<section class="panel" aria-label="交易紀錄">
 			<h2>交易紀錄</h2>
 			<p class="muted" th:if="${#lists.isEmpty(v.trades())}">還沒有交易。</p>

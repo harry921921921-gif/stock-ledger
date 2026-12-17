@@ -37,6 +37,7 @@ import com.sideproject.stockledger.calculator.TradeEvent;
 import com.sideproject.stockledger.dto.AllocationCut;
 import com.sideproject.stockledger.dto.AllocationLine;
 import com.sideproject.stockledger.dto.DividendForm;
+import com.sideproject.stockledger.dto.DividendRecordRow;
 import com.sideproject.stockledger.dto.DividendSuggestion;
 import com.sideproject.stockledger.dto.HoldingRow;
 import com.sideproject.stockledger.dto.LoanPurchaseLine;
@@ -45,6 +46,7 @@ import com.sideproject.stockledger.dto.StocksView;
 import com.sideproject.stockledger.dto.TradeForm;
 import com.sideproject.stockledger.dto.TradeRow;
 import com.sideproject.stockledger.entity.CashAccount;
+import com.sideproject.stockledger.entity.ActualBasis;
 import com.sideproject.stockledger.entity.CashMovement;
 import com.sideproject.stockledger.entity.CashMovementType;
 import com.sideproject.stockledger.entity.Dividend;
@@ -353,8 +355,13 @@ public class TradeService {
 		checkWhole(form.amount(), "實際入帳金額", true);
 		BigDecimal nhi = form.nhi() == null ? BigDecimal.ZERO : form.nhi();
 		checkWhole(nhi, "二代健保", false);
-		return movements.saveAndFlush(CashMovement.ofDividend(userId, form.date(), accountId, stock.getId(),
-				form.amount(), nhi, stock.getName(), LocalDateTime.now(clock)));
+		CashMovement m = CashMovement.ofDividend(userId, form.date(), accountId, stock.getId(), form.amount(), nhi,
+				stock.getName(), LocalDateTime.now(clock));
+		// 記的時候就填了和系統算不一樣的金額：表單寫「照存摺填實際入帳」，所以就是照存摺的實際金額（DR-092）
+		systemDividend(m, activeTradeEvents(userId), dividends.findByStockIdInOrderByExDateDesc(Set.of(stock.getId())))
+			.filter(system -> system.compareTo(form.amount()) != 0)
+			.ifPresent(system -> m.confirmActual(form.amount(), ActualBasis.PASSBOOK));
+		return movements.saveAndFlush(m);
 	}
 
 	/** 試算：依目前輸入算出手續費、證交稅、總成本或預估入帳（表單上的「試算」按鈕）。 */
@@ -971,6 +978,92 @@ public class TradeService {
 		return result;
 	}
 
+
+	// ---------- 用實際金額取代系統算的：配息（DR-092 第 1 階段） ----------
+
+	/** 股票頁「最近的配息」最多幾筆。 */
+	static final int RECENT_DIVIDENDS = 10;
+
+	/**
+	 * 最近的配息（新的在前）：記的金額和系統算的並列。系統算的＝入帳日以前（含）最近一次除息的應領 − 二代健保，
+	 * 股數用除息前一天的持股，費率用除息日當時的（和「已除息、還沒記入帳的配息」同一套算法）。
+	 */
+	@Transactional(readOnly = true)
+	public List<DividendRecordRow> dividendRecords() {
+		Long userId = currentUser.id();
+		List<CashMovement> received = movements.findByUserIdAndTypeAndVoidedFalse(userId, CashMovementType.DIVIDEND)
+			.stream()
+			.sorted(Comparator.comparing(CashMovement::getMovementDate).thenComparing(CashMovement::getId).reversed())
+			.limit(RECENT_DIVIDENDS)
+			.toList();
+		if (received.isEmpty()) {
+			return List.of();
+		}
+		List<TradeEvent> events = activeTradeEvents(userId);
+		Set<Long> stockIds = received.stream().map(CashMovement::getStockId).collect(Collectors.toSet());
+		Map<Long, Stock> stockById = stocks.findByIdIn(new ArrayList<>(stockIds)).stream()
+			.collect(Collectors.toMap(Stock::getId, s -> s));
+		List<Dividend> notices = dividends.findByStockIdInOrderByExDateDesc(stockIds);
+		List<DividendRecordRow> rows = new ArrayList<>();
+		for (CashMovement m : received) {
+			BigDecimal system = systemDividend(m, events, notices).orElse(null);
+			Stock stock = stockById.get(m.getStockId());
+			boolean confirmed = m.getActualBasis() != null;
+			String status = confirmed ? "實際 · " + m.getActualBasis().label() : system == null ? "還沒對過" : "系統算";
+			rows.add(new DividendRecordRow(m.getId(), m.getMovementDate(), stock.getCode() + " " + stock.getName(),
+					m.getAmount(), system, system == null ? null : m.getAmount().subtract(system), confirmed, status));
+		}
+		return rows;
+	}
+
+	/** 把一筆配息改成實際金額（DR-092）：別人的 → NotFoundException。 */
+	@Transactional
+	public CashMovement confirmDividend(Long movementId, BigDecimal amount, ActualBasis basis, String otherReason) {
+		return cashMovements.confirmActual(movementId, amount, basis, otherReason);
+	}
+
+	/** 改回系統算的（DR-092）；找不到除息資料時沒有系統算的金額，不能改回。 */
+	@Transactional
+	public CashMovement revertDividend(Long movementId) {
+		Long userId = currentUser.id();
+		CashMovement m = movements.findByIdAndUserId(movementId, userId)
+			.orElseThrow(() -> new NotFoundException("找不到這筆異動"));
+		BigDecimal system = systemDividend(m, activeTradeEvents(userId),
+				m.getStockId() == null ? List.of() : dividends.findByStockIdInOrderByExDateDesc(Set.of(m.getStockId())))
+			.orElseThrow(() -> new TradeValidationException("找不到這筆配息的除息資料，沒有系統算的金額可以改回"));
+		return cashMovements.revertActual(movementId, system);
+	}
+
+	/** 系統算的入帳金額：入帳日以前（含）最近一次有現金股利的除息；除息前一天沒有持股或找不到除息時為空。 */
+	private Optional<BigDecimal> systemDividend(CashMovement m, List<TradeEvent> events, List<Dividend> notices) {
+		return notices.stream()
+			.filter(d -> d.getStockId().equals(m.getStockId()) && d.getCashPerShare() != null
+					&& d.getCashPerShare().signum() > 0 && !d.getExDate().isAfter(m.getMovementDate()))
+			.max(Comparator.comparing(Dividend::getExDate))
+			.flatMap(d -> {
+				long shares = PortfolioCalculator.sharesOn(events, d.getStockId(), d.getExDate().minusDays(1));
+				return shares <= 0 ? Optional.empty() : Optional.of(netDividend(d, shares));
+			});
+	}
+
+	/** 應領 − 二代健保（除息日當時的費率與門檻）。 */
+	private BigDecimal netDividend(Dividend d, long shares) {
+		return netDividend(d.getExDate(), d.getCashPerShare(), shares);
+	}
+
+	private BigDecimal netDividend(LocalDate exDate, BigDecimal cashPerShare, long shares) {
+		BigDecimal gross = StockMetricsCalculator.cashDividend(shares, cashPerShare);
+		BigDecimal rate = rates.findEffective(RateKind.NHI_SUPPLEMENT_RATE, exDate).orElse(BigDecimal.ZERO);
+		BigDecimal threshold = rates.findEffective(RateKind.NHI_SUPPLEMENT_THRESHOLD, exDate).orElse(MAX_AMOUNT);
+		return gross.subtract(StockMetricsCalculator.nhi(gross, 0, rate, threshold));
+	}
+
+	private List<TradeEvent> activeTradeEvents(Long userId) {
+		return trades.findByUserIdAndVoidedFalse(userId).stream()
+			.map(t -> new TradeEvent(t.getId(), t.getType(), t.getTradeDate(), t.getStockId(), t.getShares(),
+					t.getAmount(), Map.of()))
+			.toList();
+	}
 	// ---------- 檢查 ----------
 
 	private Map<Long, BigDecimal> allocationsOf(TradeType type, List<AllocationLine> lines) {

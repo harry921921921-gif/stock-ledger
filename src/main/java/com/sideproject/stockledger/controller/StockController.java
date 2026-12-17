@@ -23,12 +23,14 @@ import com.sideproject.stockledger.dto.AllocationLine;
 import com.sideproject.stockledger.dto.DividendForm;
 import com.sideproject.stockledger.dto.SplitForm;
 import com.sideproject.stockledger.dto.TradeForm;
+import com.sideproject.stockledger.entity.ActualBasis;
 import com.sideproject.stockledger.entity.CashAccount;
 import com.sideproject.stockledger.entity.Loan;
 import com.sideproject.stockledger.entity.Trade;
 import com.sideproject.stockledger.entity.TradeType;
 import com.sideproject.stockledger.service.AutoSplitService;
 import com.sideproject.stockledger.service.CashAccountService;
+import com.sideproject.stockledger.service.CashValidationException;
 import com.sideproject.stockledger.service.LoanService;
 import com.sideproject.stockledger.service.SplitAlertService;
 import com.sideproject.stockledger.service.StockSettingService;
@@ -90,6 +92,7 @@ public class StockController {
 		// 先補記分割公告（DR-072），持股表才會是分割後的數字
 		autoSplits.applyPending();
 		model.addAttribute("view", trades.view());
+		model.addAttribute("dividendRecords", trades.dividendRecords());
 		return "stocks/index";
 	}
 
@@ -175,6 +178,41 @@ public class StockController {
 		return "redirect:/stocks";
 	}
 
+
+	// ---------- 用實際金額取代系統算的：配息（DR-092 第 1 階段） ----------
+
+	@PostMapping("/stocks/dividends/{id}/actual")
+	public String confirmDividend(@PathVariable Long id, @RequestParam(required = false) String amount,
+			@RequestParam(required = false) ActualBasis basis, @RequestParam(required = false) String otherReason,
+			RedirectAttributes redirect) {
+		BigDecimal value;
+		try {
+			value = amount == null || amount.isBlank() ? null : new BigDecimal(amount.strip().replace(",", ""));
+		}
+		catch (NumberFormatException ex) {
+			value = null;
+		}
+		try {
+			trades.confirmDividend(id, value, basis, otherReason);
+			redirect.addFlashAttribute("message", "已存成實際金額");
+		}
+		catch (CashValidationException | TradeValidationException ex) {
+			redirect.addFlashAttribute("message", ex.getMessage());
+		}
+		return "redirect:/stocks#dividend-" + id;
+	}
+
+	@PostMapping("/stocks/dividends/{id}/revert")
+	public String revertDividend(@PathVariable Long id, RedirectAttributes redirect) {
+		try {
+			trades.revertDividend(id);
+			redirect.addFlashAttribute("message", "已改回系統算的金額");
+		}
+		catch (CashValidationException | TradeValidationException ex) {
+			redirect.addFlashAttribute("message", ex.getMessage());
+		}
+		return "redirect:/stocks#dividend-" + id;
+	}
 	// ---------- 年配息次數（共用資料，只有管理者；StockSettingService 方法層也擋） ----------
 
 	@PostMapping("/stocks/{code}/dividends-per-year")

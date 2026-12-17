@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" xmlns:th="http://www.thymeleaf.org">
+<body>
+<!--/*
+  用實際金額取代系統算的數字（DR-092）：全站共用的狀態標籤與就地修改表單。
+  狀態三種：灰色「系統算」、綠色「實際 · 依據」、虛線「預估」（預估不用這個表單）。
+  數字、差額、標籤文字都由 Service 算好傳進來；這裡只顯示。
+*/-->
+
+<!--/* 狀態標籤：confirmed 時綠色，否則灰色 */-->
+<span th:fragment="tag(confirmed, label)" class="amount-tag" th:classappend="${confirmed} ? 'amount-actual' : 'amount-system'"
+	th:text="${label}">系統算</span>
+
+<!--/*
+  就地修改：<details> 展開成一列小表單（不跳頁、不用 JavaScript）。
+  action：存實際金額的網址；revertAction：改回系統算的網址（null＝不能改回）；current：目前記的金額；system：系統算的（可為 null）。
+*/-->
+<details th:fragment="editor(action, revertAction, current, system, idPrefix)" class="actual-edit">
+	<summary class="btn-link" aria-label="改成實際金額">✎ 改</summary>
+	<form method="post" th:action="${action}" class="actual-form">
+		<div class="actual-row">
+			<label th:for="|${idPrefix}-amount|">實際入帳</label>
+			<input th:id="|${idPrefix}-amount|" name="amount" type="text" inputmode="numeric" class="mono"
+				th:value="${current != null} ? ${current.stripTrailingZeros().toPlainString()} : ''" required>
+			<span class="muted small" th:if="${system != null}" th:text="|系統算 ${@money.plain(system)}|">系統算 1,733</span>
+		</div>
+		<fieldset class="actual-basis">
+			<legend class="muted small">依據</legend>
+			<label class="chip"><input type="radio" name="basis" value="PASSBOOK" checked> 照存摺</label>
+			<label class="chip"><input type="radio" name="basis" value="STATEMENT"> 照券商對帳單</label>
+			<label class="chip"><input type="radio" name="basis" value="BANK_NOTICE"> 照銀行通知</label>
+			<label class="chip"><input type="radio" name="basis" value="OTHER"> 其他</label>
+			<input name="otherReason" type="text" maxlength="200" placeholder="選「其他」時寫原因" aria-label="其他原因">
+		</fieldset>
+		<div class="actual-actions">
+			<button type="submit" class="btn btn-primary">存成實際金額</button>
+		</div>
+	</form>
+	<form method="post" th:if="${revertAction != null}" th:action="${revertAction}" class="actual-revert">
+		<button type="submit" class="btn-link">改回系統算的</button>
+	</form>
+</details>
+</body>
+</html>

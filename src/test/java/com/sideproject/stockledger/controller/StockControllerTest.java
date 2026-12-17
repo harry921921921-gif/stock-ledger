@@ -234,6 +234,35 @@ class StockControllerTest {
 		mvc.perform(get("/stocks")).andExpect(content().string(containsString(">1,720<")));
 	}
 
+	/** 最近的配息就地改成實際金額（DR-092）：表格、狀態標籤、存好後標「實際 · 照存摺」、可以改回。 */
+	@Test
+	@WithUserDetails(value = "sc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void dividendActualAmountInPlace() throws Exception {
+		buy();
+		MockHttpSession session = new MockHttpSession();
+		String form = mvc.perform(get("/stocks/dividends/new").session(session).param("code", "0056")
+				.param("amount", "1720").param("nhi", "0")).andReturn().getResponse().getContentAsString();
+		mvc.perform(post("/stocks/dividends/new").session(session).with(csrf()).param("formToken", token(form))
+				.param("stockCode", "0056").param("date", today.toString())
+				.param("accountId", settlement.toString()).param("amount", "1720").param("nhi", "0"));
+		Long id = jdbc.queryForObject("SELECT id FROM cash_movement WHERE type = 'DIVIDEND'", Long.class);
+
+		mvc.perform(get("/stocks"))
+			.andExpect(content().string(containsString("最近的配息")))
+			.andExpect(content().string(containsString("存成實際金額")));
+
+		mvc.perform(post("/stocks/dividends/" + id + "/actual").with(csrf()).param("amount", "1,721")
+				.param("basis", "PASSBOOK"))
+			.andExpect(redirectedUrl("/stocks#dividend-" + id));
+		mvc.perform(get("/stocks"))
+			.andExpect(content().string(containsString("實際 · 照存摺")))
+			.andExpect(content().string(containsString(">1,721<")));
+
+		mvc.perform(post("/stocks/dividends/" + id + "/actual").with(csrf()).param("amount", "abc")
+				.param("basis", "PASSBOOK"))
+			.andExpect(flash().attribute("message", "實際入帳金額要是正整數"));
+	}
+
 	/** 年配息次數是共用資料：一般使用者看不到設定表單，直接送也會被擋（403）。 */
 	@Test
 	@WithUserDetails(value = "sc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
