@@ -500,3 +500,15 @@ h3.sub { font-size: 13px; font-weight: 400; margin: 0 0 10px; }
 	.two { grid-template-columns: 1fr; }
 	.summary { grid-template-columns: 1fr; }
 }
+
+/* 總資產走勢圖（DR-091）：總資產用資產藍、淨資產用淺色；線 2px、點 ≥ 8px（含外圈） */
+.trend-chart { display: grid; grid-template-columns: auto 1fr; gap: 8px; align-items: stretch; }
+.trend-chart svg { width: 100%; height: 220px; display: block; overflow: visible; }
+.trend-axis { display: flex; flex-direction: column; justify-content: space-between; text-align: right; }
+.trend-line { fill: none; stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.trend-line.trend-assets, .trend-key.trend-assets { stroke: var(--asset); color: var(--asset); }
+.trend-line.trend-net, .trend-key.trend-net { stroke: var(--asset-2); color: var(--asset-2); }
+.trend-dot { stroke: var(--surface); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.trend-dot.trend-assets { fill: var(--asset); }
+.trend-dot.trend-net { fill: var(--asset-2); }
+.trend-table { margin-top: 8px; }

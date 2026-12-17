@@ -32,6 +32,7 @@ import com.sideproject.stockledger.calculator.PortfolioCalculator;
 import com.sideproject.stockledger.calculator.Position;
 import com.sideproject.stockledger.calculator.RealizedSale;
 import com.sideproject.stockledger.calculator.StockMetricsCalculator;
+import com.sideproject.stockledger.calculator.NetWorthTrendCalculator;
 import com.sideproject.stockledger.calculator.TradeEvent;
 import com.sideproject.stockledger.dto.AllocationCut;
 import com.sideproject.stockledger.dto.AllocationLine;
@@ -831,6 +832,31 @@ public class TradeService {
 		return usage == null ? BigDecimal.ZERO : usage.lowestUndeployed();
 	}
 
+
+	/**
+	 * 總資產走勢圖（DR-091）：每一天的股票市值（含質押中的股票）。用那天以前最新的收盤價；完全沒有收盤價的那檔用成本。
+	 */
+	@Transactional(readOnly = true)
+	public Map<LocalDate, BigDecimal> stockValuesOn(List<LocalDate> days) {
+		List<TradeEvent> events = trades.findByUserIdAndVoidedFalse(currentUser.id()).stream()
+			.map(t -> new TradeEvent(t.getId(), t.getType(), t.getTradeDate(), t.getStockId(), t.getShares(),
+					t.getAmount(), Map.of()))
+			.toList();
+		Set<Long> ids = events.stream().map(TradeEvent::stockId).collect(Collectors.toSet());
+		Map<LocalDate, BigDecimal> out = new LinkedHashMap<>();
+		for (LocalDate day : days) {
+			Map<Long, BigDecimal> onDay = latestPrices(ids, day);
+			out.put(day, NetWorthTrendCalculator.stockValueOn(events, day, (id, d) -> Optional.ofNullable(onDay.get(id))));
+		}
+		return out;
+	}
+
+	/** 最早一筆沒作廢交易的日期（走勢圖從哪個月開始）。 */
+	@Transactional(readOnly = true)
+	public Optional<LocalDate> firstTradeDate() {
+		return trades.findByUserIdAndVoidedFalse(currentUser.id()).stream().map(Trade::getTradeDate)
+			.min(Comparator.naturalOrder());
+	}
 	private Map<Long, BigDecimal> latestPrices(Collection<Long> stockIds, LocalDate asOf) {
 		if (stockIds.isEmpty()) {
 			return Map.of();

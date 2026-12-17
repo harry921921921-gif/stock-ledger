@@ -1317,6 +1317,21 @@ public class LoanService {
 		return loans.findByUserIdAndVoidedFalseOrderByIdAsc(currentUser.id());
 	}
 
+
+	/** 總資產走勢圖（DR-091）：某一天所有借款的剩餘本金合計；開始日在那天以後的借款不算（舊借款開始以前的本金不知道）。 */
+	@Transactional(readOnly = true)
+	public BigDecimal debtOn(LocalDate day) {
+		return listMine().stream()
+			.filter(loan -> !loan.getStartDate().isAfter(day))
+			.map(loan -> facts.remaining(loan, day))
+			.reduce(BigDecimal.ZERO, BigDecimal::add);
+	}
+
+	/** 最早一筆借款的開始日（走勢圖從哪個月開始）。 */
+	@Transactional(readOnly = true)
+	public Optional<LocalDate> firstLoanDate() {
+		return listMine().stream().map(Loan::getStartDate).min(Comparator.naturalOrder());
+	}
 	/** 某一天的剩餘本金（由撥款與還本推算）。 */
 	@Transactional(readOnly = true)
 	public BigDecimal remainingPrincipal(Loan loan, LocalDate asOf) {

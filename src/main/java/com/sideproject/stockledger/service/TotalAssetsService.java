@@ -6,10 +6,12 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -22,7 +24,10 @@ import com.sideproject.stockledger.calculator.CashEvent;
 import com.sideproject.stockledger.calculator.CashLedger;
 import com.sideproject.stockledger.calculator.CashLedgerCalculator;
 import com.sideproject.stockledger.calculator.MonthlyCashChange;
+import com.sideproject.stockledger.calculator.ChartScaleCalculator.Point;
 import com.sideproject.stockledger.calculator.MonthlyNetWorthChange;
+import com.sideproject.stockledger.calculator.NetWorthCalculator;
+import com.sideproject.stockledger.calculator.NetWorthTrendCalculator;
 import com.sideproject.stockledger.calculator.ShareCalculator;
 import com.sideproject.stockledger.calculator.StockMetricsCalculator;
 import com.sideproject.stockledger.dto.AccountCard;
@@ -31,6 +36,8 @@ import com.sideproject.stockledger.dto.Direction;
 import com.sideproject.stockledger.dto.ItemMovements;
 import com.sideproject.stockledger.dto.MovementRow;
 import com.sideproject.stockledger.dto.MovementSearch;
+import com.sideproject.stockledger.dto.NetWorthTrend;
+import com.sideproject.stockledger.dto.NetWorthTrend.TrendPoint;
 import com.sideproject.stockledger.dto.TotalAssetsView;
 import com.sideproject.stockledger.entity.CashAccount;
 import com.sideproject.stockledger.entity.CashMovement;
@@ -244,6 +251,57 @@ public class TotalAssetsService {
 				m.isVoided(), m.getType().isTrade(), beforeOpening);
 	}
 
+
+	/** 走勢圖：今天加上過去 11 個月的月底，共 12 個點（DR-091）。 */
+	static final int TREND_POINTS = 12;
+
+	/**
+	 * 總資產走勢圖（DR-091）：每個點的總資產 ＝ 那天的股票市值（那天以前最新的收盤價；沒有收盤價用成本）＋ 那天的現金餘額，
+	 * 淨資產 ＝ 總資產 − 那天的借款剩餘本金。從第一筆資料（現金異動、交易、借款）的那個月開始。
+	 */
+	@Transactional(readOnly = true)
+	public NetWorthTrend trend() {
+		LocalDate today = LocalDate.now(clock);
+		List<CashEvent> events = movements.activeEvents();
+		Optional<LocalDate> first = Stream.of(events.stream().map(CashEvent::date).min(Comparator.naturalOrder()),
+				trades.firstTradeDate(), loans.firstLoanDate())
+			.flatMap(Optional::stream)
+			.min(Comparator.naturalOrder());
+		if (first.isEmpty() || first.get().isAfter(today)) {
+			return new NetWorthTrend(List.of(), "", "", BigDecimal.ZERO, BigDecimal.ZERO);
+		}
+		List<LocalDate> days = NetWorthTrendCalculator.days(first.get(), today, TREND_POINTS);
+		Map<LocalDate, BigDecimal> stockValues = trades.stockValuesOn(days);
+		List<CashAccount> myAccounts = accounts.listMine();
+		List<BigDecimal> assets = new ArrayList<>();
+		List<BigDecimal> debts = new ArrayList<>();
+		List<BigDecimal> nets = new ArrayList<>();
+		for (LocalDate day : days) {
+			CashLedger ledger = CashLedgerCalculator.compute(events, day);
+			BigDecimal cash = myAccounts.stream().map(a -> balanceOf(ledger, a.getId())).reduce(BigDecimal.ZERO,
+					BigDecimal::add);
+			BigDecimal total = stockValues.get(day).add(cash);
+			BigDecimal debt = loans.debtOn(day);
+			assets.add(total);
+			debts.add(debt);
+			nets.add(NetWorthCalculator.netWorth(total, debt));
+		}
+		BigDecimal top = Stream.concat(assets.stream(), nets.stream()).max(Comparator.naturalOrder()).orElseThrow();
+		BigDecimal bottom = Stream.concat(assets.stream(), nets.stream()).min(Comparator.naturalOrder()).orElseThrow();
+		List<Point> assetPoints = NetWorthTrendCalculator.line(assets, bottom, top);
+		List<Point> netPoints = NetWorthTrendCalculator.line(nets, bottom, top);
+		List<TrendPoint> points = new ArrayList<>();
+		for (int i = 0; i < days.size(); i++) {
+			points.add(new TrendPoint(days.get(i), assets.get(i), debts.get(i), nets.get(i), assetPoints.get(i).x(),
+					assetPoints.get(i).y(), netPoints.get(i).y()));
+		}
+		return new NetWorthTrend(points, polyline(assetPoints), polyline(netPoints), top, bottom);
+	}
+
+	private static String polyline(List<Point> points) {
+		return points.stream().map(p -> p.x().toPlainString() + "," + p.y().toPlainString())
+			.collect(Collectors.joining(" "));
+	}
 	private static BigDecimal balanceOf(CashLedger ledger, Long accountId) {
 		return ledger.balances().getOrDefault(accountId, BigDecimal.ZERO);
 	}

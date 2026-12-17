@@ -63,6 +63,43 @@
 			</div>
 		</section>
 
+		<!--/* 總資產走勢圖（DR-091）：過去每個月的月底加上今天。座標與金額都由 TotalAssetsService 算好；每個點滑過去看數字（title）。 */-->
+		<section class="panel trend" aria-label="總資產走勢" th:if="${!#lists.isEmpty(trend.points())}">
+			<div class="panel-head">
+				<h2>總資產走勢</h2>
+				<span class="muted small"><span class="trend-key trend-assets">▬</span> 總資產　<span class="trend-key trend-net">▬</span> 淨資產（扣掉借款）</span>
+			</div>
+			<div class="trend-chart" th:if="${trend.drawable()}">
+				<div class="trend-axis muted small mono">
+					<span th:text="${@money.plain(trend.top())}">61,500</span>
+					<span th:text="${@money.plain(trend.bottom())}">−338,500</span>
+				</div>
+				<svg viewBox="-6 -6 612 212" preserveAspectRatio="none" role="img" aria-label="總資產與淨資產走勢，數字見下方表格">
+					<polyline class="trend-line trend-assets" th:attr="points=${trend.assetsLine()}" points="0,200 300,0 600,100"></polyline>
+					<polyline class="trend-line trend-net" th:attr="points=${trend.netLine()}" points="0,200 300,100 600,200"></polyline>
+					<g th:each="p : ${trend.points()}">
+						<circle class="trend-dot trend-assets" r="4" th:attr="cx=${p.x()},cy=${p.assetsY()}"><title th:text="|${p.date()} 總資產 ${@money.plain(p.totalAssets())}|">總資產</title></circle>
+						<circle class="trend-dot trend-net" r="4" th:attr="cx=${p.x()},cy=${p.netY()}"><title th:text="|${p.date()} 淨資產 ${@money.plain(p.netWorth())}|">淨資產</title></circle>
+					</g>
+				</svg>
+			</div>
+			<details class="trend-table" th:open="${!trend.drawable()}">
+				<summary class="muted small">看數字</summary>
+				<table class="table">
+					<thead><tr><th>日期</th><th class="num">總資產</th><th class="num">借款</th><th class="num">淨資產</th></tr></thead>
+					<tbody>
+					<tr th:each="p : ${trend.points()}">
+						<td class="mono" th:text="${p.date()}">2026-11-30</td>
+						<td class="num mono" th:text="${@money.plain(p.totalAssets())}">1,000</td>
+						<td class="num mono" th:text="${@money.plain(p.debt())}">0</td>
+						<td class="num mono" th:text="${@money.plain(p.netWorth())}">1,000</td>
+					</tr>
+					</tbody>
+				</table>
+			</details>
+			<p class="muted small">月底的股票用那天以前最新的收盤價；那時還沒有收盤價的股票用成本。</p>
+		</section>
+
 		<!-- 沒有任何帳戶時：引導去建立 -->
 		<section class="panel" th:if="${#lists.isEmpty(v.accounts())}">
 			<p>還沒有現金帳戶。先<a th:href="@{/settings/accounts/new}">新增一個帳戶</a>，再設定初始現金餘額。</p>
@@ -97,7 +134,7 @@
 					<span th:text="${@money.signed(a.lastAdjustment())}">−26,111</span>）
 				</p>
 				<p class="muted" th:if="${a.lastReconciledOn() == null}">尚未輸入過實際餘額</p>
-				<p class="field-error" th:if="${a.reconcileOverdue()}">超過 30 天沒有對帳，記得輸入實際餘額</p>
+				<p class="field-error" th:if="${a.reconcileOverdue()}" th:text="|超過 ${a.reconcileDays()} 天沒有對帳，記得輸入實際餘額|">超過 30 天沒有對帳，記得輸入實際餘額</p>
 				<p class="field-error" th:if="${a.negative()}">餘額為負，請確認是否漏記存入</p>
 				<div class="form-actions">
 					<a class="btn btn-secondary" th:href="@{/assets/accounts/{id}/reconcile(id=${a.id()})}">輸入實際餘額</a>

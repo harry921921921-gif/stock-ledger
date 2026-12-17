@@ -108,6 +108,27 @@ class TotalAssetsControllerTest {
 			.andExpect(content().string(org.hamcrest.Matchers.not(containsString("-100"))));
 	}
 
+	/** 總資產走勢圖（DR-091）：上個月有初始現金餘額 → 兩個點，畫出折線與數字表格；沒有資料時整塊不顯示。 */
+	@Test
+	@WithUserDetails(value = "tac-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void trendChartShown() throws Exception {
+		mvc.perform(get("/assets")).andExpect(content().string(org.hamcrest.Matchers.not(containsString("總資產走勢"))));
+
+		Long userId = users.findByUsername("tac-amy").orElseThrow().getId();
+		jdbc.update("INSERT INTO cash_account (user_id, name, type, institution, created_at) "
+				+ "VALUES (?, '帳戶甲', 'SETTLEMENT', '國泰證券', NOW())", userId);
+		Long account = jdbc.queryForObject("SELECT id FROM cash_account WHERE user_id = ?", Long.class, userId);
+		java.time.LocalDate lastMonth = java.time.LocalDate.now(clock).minusMonths(1).withDayOfMonth(1);
+		jdbc.update("INSERT INTO cash_movement (user_id, type, movement_date, account_id, amount, voided, created_at) "
+				+ "VALUES (?, 'OPENING', ?, ?, 1000, FALSE, NOW())", userId, lastMonth, account);
+
+		mvc.perform(get("/assets"))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString("總資產走勢")))
+			.andExpect(content().string(containsString("class=\"trend-line trend-assets\"")))
+			.andExpect(content().string(containsString(lastMonth.withDayOfMonth(lastMonth.lengthOfMonth()).toString())));
+	}
+
 	@Test
 	@WithUserDetails(value = "tac-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
 	void emptyStateGuidesToCreateAccount() throws Exception {
