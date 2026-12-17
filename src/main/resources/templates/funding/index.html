@@ -70,7 +70,21 @@
 							<span class="mono big call" th:text="${a.dropToCallPercent() != null} ? |−${a.dropToCallPercent()}%| : '已低於'">−15.44%</span></div>
 					</div>
 				</div>
-			</div>		</section>
+			</div>
+			<!--/* 以股票看（C3，DR-090）：只有這一檔跌、其他不動時，跌破哪個價格整戶會到提醒線、追繳線。數字由 LoanService 算好。 */-->
+			<table class="table stock-triggers" th:if="${!#lists.isEmpty(a.byStock())}">
+				<caption class="muted small">只有這一檔跌（其他不動）：跌破這個價格整戶會到提醒線、追繳線。用收盤價估算，以券商通知為準。</caption>
+				<thead><tr><th>擔保股票</th><th class="num">收盤</th><th class="num">到提醒線</th><th class="num">到追繳線</th></tr></thead>
+				<tbody>
+				<tr th:each="s : ${a.byStock()}">
+					<td th:text="${s.label()}">0050 元大台灣50</td>
+					<td class="num mono" th:text="${#numbers.formatDecimal(s.price(), 1, 'COMMA', 2, 'POINT')}">90.30</td>
+					<td class="num mono warn" th:text="${s.neverWarn()} ? '跌到 0 也不會' : (${s.warnPrice() != null} ? |跌破 ${#numbers.formatDecimal(s.warnPrice(), 1, 'COMMA', 2, 'POINT')}（−${s.warnDropPercent()}%）| : '已低於')">跌破 86.37（−4.35%）</td>
+					<td class="num mono call" th:text="${s.neverCall()} ? '跌到 0 也不會' : (${s.callPrice() != null} ? |跌破 ${#numbers.formatDecimal(s.callPrice(), 1, 'COMMA', 2, 'POINT')}（−${s.callDropPercent()}%）| : '已低於')">跌破 65.41（−27.57%）</td>
+				</tr>
+				</tbody>
+			</table>
+		</section>
 
 		<p class="muted" th:if="${#lists.isEmpty(v.loans())}">還沒有借款。</p>
 

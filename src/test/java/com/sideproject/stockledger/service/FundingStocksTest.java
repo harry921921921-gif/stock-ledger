@@ -344,6 +344,25 @@ class FundingStocksTest {
 		assertThat(a.collateralToTopUp()).isEqualByComparingTo("604000");
 	}
 
+	/**
+	 * 以股票看（C3，DR-090）：整戶下面每檔一列（同一檔押在好幾筆借款會合併），附收盤價。整戶已經低於追繳線，
+	 * 所以沒有「只有它跌」的跌幅與價格。
+	 */
+	@Test
+	void accountListsPledgedStocks() {
+		trades.create(buyWithLoan(0));
+		loans.setCollateral(pledge.getId(), "0056", 1000L);
+
+		AccountMaintenance a = loans.fundingView().account();
+		assertThat(a.byStock()).singleElement().satisfies(s -> {
+			assertThat(s.code()).isEqualTo("0056");
+			assertThat(s.shares()).isEqualTo(1000);
+			assertThat(s.price()).isEqualByComparingTo("60");
+			assertThat(s.callDropPercent()).isNull();
+			assertThat(s.callPrice()).isNull();
+		});
+	}
+
 	/** 有股票用到的借款不能作廢；別人的借款看不到也改不到。 */
 	@Test
 	void guards() {

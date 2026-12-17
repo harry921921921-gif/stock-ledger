@@ -40,6 +40,7 @@ import com.sideproject.stockledger.calculator.RateChange;
 import com.sideproject.stockledger.dto.AccountMaintenance;
 import com.sideproject.stockledger.dto.AllocationCut;
 import com.sideproject.stockledger.dto.CollateralLine;
+import com.sideproject.stockledger.dto.StockTrigger;
 import com.sideproject.stockledger.dto.CollateralPick;
 import com.sideproject.stockledger.dto.FundingView;
 import com.sideproject.stockledger.dto.LoanCard;
@@ -1420,7 +1421,37 @@ public class LoanService {
 				AccountMaintenanceCalculator.uniformDropPercent(value, principal, call).orElse(null),
 				marker, warnLine, callLine, warnLine.subtract(callLine).max(BigDecimal.ZERO),
 				ChartScaleCalculator.gaugePoint(marker), ChartScaleCalculator.gaugePoint(callLine),
-				ChartScaleCalculator.gaugePoint(warnLine));
+				ChartScaleCalculator.gaugePoint(warnLine), stockTriggers(pledges, value, principal, warn, call));
+	}
+
+	/**
+	 * 以股票看（C3，DR-090）：同一檔押在好幾筆借款合併成一列；收盤價 ＝ 擔保市值 ÷ 股數（市值已經是整數元，誤差在
+	 * 0.5 ÷ 股數元以內）。沒有股價的不列。照擔保市值由大到小（影響最大的在上面）。
+	 */
+	private static List<StockTrigger> stockTriggers(List<LoanCard> pledges, BigDecimal value, BigDecimal principal,
+			BigDecimal warn, BigDecimal call) {
+		Map<String, CollateralLine> byCode = new LinkedHashMap<>();
+		for (LoanCard c : pledges) {
+			for (CollateralLine line : c.collateral()) {
+				if (line.marketValue() == null || line.shares() <= 0) {
+					continue;
+				}
+				byCode.merge(line.code(), line, (a, b) -> new CollateralLine(a.code(), a.label(), a.shares() + b.shares(),
+						a.marketValue().add(b.marketValue())));
+			}
+		}
+		return byCode.values().stream()
+			.sorted(Comparator.comparing(CollateralLine::marketValue).reversed())
+			.map(l -> {
+				BigDecimal v = l.marketValue();
+				BigDecimal price = v.divide(BigDecimal.valueOf(l.shares()), 4, RoundingMode.HALF_UP);
+				return new StockTrigger(l.code(), l.label(), l.shares(), price,
+						AccountMaintenanceCalculator.singleStockDropPercent(value, principal, warn, v).orElse(null),
+						AccountMaintenanceCalculator.singleStockTriggerPrice(value, principal, warn, v, price).orElse(null),
+						AccountMaintenanceCalculator.singleStockDropPercent(value, principal, call, v).orElse(null),
+						AccountMaintenanceCalculator.singleStockTriggerPrice(value, principal, call, v, price).orElse(null));
+			})
+			.toList();
 	}
 
 	private LoanCard card(Loan loan, LoanFacts f, BigDecimal remaining, BigDecimal rate, BigDecimal monthInterest,

@@ -66,6 +66,41 @@ public final class AccountMaintenanceCalculator {
 		return Optional.of(atLeastZero(needed.subtract(collateralValue)));
 	}
 
+	/**
+	 * 只有這一檔跌（C3，DR-090）：跌多少 %，整戶會剛好到 thresholdPercent。dᵢ ＝ (V − T × B) ÷ Vᵢ，到 0.01%、無條件捨去
+	 * （往保守方向）。結果 ≥ 100 表示這檔跌到 0 也不會到門檻。整戶已經低於門檻、或這檔沒有市值時為空。
+	 */
+	public static Optional<BigDecimal> singleStockDropPercent(BigDecimal collateralValue, BigDecimal principal,
+			BigDecimal thresholdPercent, BigDecimal stockValue) {
+		return singleStockDrop(collateralValue, principal, thresholdPercent, stockValue)
+			.map(d -> d.multiply(HUNDRED).setScale(2, RoundingMode.DOWN));
+	}
+
+	/**
+	 * 只有這一檔跌時的觸發價（C3，DR-090）：Pᵢ × (1 − dᵢ)，到 0.01 元、無條件進位（價格到這裡就該注意，往保守方向）。
+	 * 跌到 0 也不會到門檻、整戶已經低於門檻、或沒有市值時為空。
+	 */
+	public static Optional<BigDecimal> singleStockTriggerPrice(BigDecimal collateralValue, BigDecimal principal,
+			BigDecimal thresholdPercent, BigDecimal stockValue, BigDecimal price) {
+		return singleStockDrop(collateralValue, principal, thresholdPercent, stockValue)
+			.filter(d -> d.compareTo(BigDecimal.ONE) < 0)
+			.map(d -> price.multiply(BigDecimal.ONE.subtract(d)).setScale(2, RoundingMode.UP));
+	}
+
+	/** dᵢ（比率，沒有捨入）。 */
+	private static Optional<BigDecimal> singleStockDrop(BigDecimal collateralValue, BigDecimal principal,
+			BigDecimal thresholdPercent, BigDecimal stockValue) {
+		if (stockValue.signum() <= 0 || principal.signum() <= 0) {
+			return Optional.empty();
+		}
+		BigDecimal needed = thresholdPercent.multiply(principal).divide(HUNDRED, SCALE, RoundingMode.HALF_UP);
+		BigDecimal room = collateralValue.subtract(needed);
+		if (room.signum() <= 0) {
+			return Optional.empty();
+		}
+		return Optional.of(room.divide(stockValue, SCALE, RoundingMode.HALF_UP));
+	}
+
 	private static BigDecimal atLeastZero(BigDecimal amount) {
 		return amount.signum() <= 0 ? BigDecimal.ZERO : amount.setScale(0, RoundingMode.UP);
 	}

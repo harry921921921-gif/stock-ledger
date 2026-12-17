@@ -9,6 +9,46 @@ import org.junit.jupiter.api.Test;
 /** 整戶維持率（DR-074）：所有質押的擔保市值合計 ÷ 借款本金合計；全部一起跌多少會到提醒線、追繳線。 */
 class AccountMaintenanceCalculatorTest {
 
+
+	// ---------- 只有一檔跌（C3，DR-090；用 2026-11-25 收盤的整戶資料：擔保 967,090、本金 629,000） ----------
+
+	/** 0050 共 6,000 股 × 90.30 ＝ 541,800：跌 27.57% 到追繳線（跌破 65.41）、跌 4.35% 到提醒線（跌破 86.37）。 */
+	@Test
+	void singleStockDropAndTriggerPrice() {
+		assertThat(AccountMaintenanceCalculator.singleStockDropPercent(bd("967090"), bd("629000"), bd("130"), bd("541800")))
+			.contains(bd("27.57"));
+		assertThat(AccountMaintenanceCalculator.singleStockTriggerPrice(bd("967090"), bd("629000"), bd("130"), bd("541800"),
+				bd("90.30"))).contains(bd("65.41"));
+		assertThat(AccountMaintenanceCalculator.singleStockDropPercent(bd("967090"), bd("629000"), bd("150"), bd("541800")))
+			.contains(bd("4.35"));
+		assertThat(AccountMaintenanceCalculator.singleStockTriggerPrice(bd("967090"), bd("629000"), bd("150"), bd("541800"),
+				bd("90.30"))).contains(bd("86.37"));
+	}
+
+	/** 00646 3,000 股 × 74.25：只有它跌，跌破 24.46 才追繳。 */
+	@Test
+	void anotherStockTriggerPrice() {
+		assertThat(AccountMaintenanceCalculator.singleStockTriggerPrice(bd("967090"), bd("629000"), bd("130"), bd("222750"),
+				bd("74.25"))).contains(bd("24.46"));
+	}
+
+	/** 009816 7,000 股 × 13.32 ＝ 93,240：跌到 0 也不會追繳 → 跌幅 ≥ 100%、沒有追繳價。 */
+	@Test
+	void smallHoldingNeverTriggers() {
+		assertThat(AccountMaintenanceCalculator.singleStockDropPercent(bd("967090"), bd("629000"), bd("130"), bd("93240")))
+			.hasValueSatisfying(d -> assertThat(d).isGreaterThanOrEqualTo(bd("100")));
+		assertThat(AccountMaintenanceCalculator.singleStockTriggerPrice(bd("967090"), bd("629000"), bd("130"), bd("93240"),
+				bd("13.32"))).isEmpty();
+	}
+
+	/** 整戶已經低於門檻：不用再跌，沒有跌幅也沒有價格。 */
+	@Test
+	void alreadyBelowHasNoSingleStockDrop() {
+		assertThat(AccountMaintenanceCalculator.singleStockDropPercent(bd("800000"), bd("629000"), bd("130"), bd("541800")))
+			.isEmpty();
+		assertThat(AccountMaintenanceCalculator.singleStockTriggerPrice(bd("800000"), bd("629000"), bd("130"), bd("541800"),
+				bd("90.30"))).isEmpty();
+	}
 	private static BigDecimal bd(String s) {
 		return new BigDecimal(s);
 	}

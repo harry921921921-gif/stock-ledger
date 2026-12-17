@@ -1,6 +1,7 @@
 package com.sideproject.stockledger.dto;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 import com.sideproject.stockledger.calculator.ChartScaleCalculator.Point;
 
@@ -26,10 +27,12 @@ import com.sideproject.stockledger.calculator.ChartScaleCalculator.Point;
  * @param needle            半圓儀表的指針端點
  * @param callPoint         半圓儀表上追繳線的位置
  * @param warnPoint         半圓儀表上提醒線的位置
+ * @param byStock           以股票看（C3，DR-090）：只有某一檔跌時的跌幅與觸發價，照擔保市值由大到小
  */
 public record AccountMaintenance(int loanCount, BigDecimal collateralValue, BigDecimal principal, BigDecimal percent,
 		String level, BigDecimal warnPercent, BigDecimal callPercent, BigDecimal topUpPercent, BigDecimal repayToTopUp,
 		BigDecimal collateralToTopUp, BigDecimal dropToWarnPercent,
 		BigDecimal dropToCallPercent, BigDecimal markerPercent, BigDecimal warnLinePercent,
-		BigDecimal callLinePercent, BigDecimal warnZonePercent, Point needle, Point callPoint, Point warnPoint) {
+		BigDecimal callLinePercent, BigDecimal warnZonePercent, Point needle, Point callPoint, Point warnPoint,
+		List<StockTrigger> byStock) {
 }
