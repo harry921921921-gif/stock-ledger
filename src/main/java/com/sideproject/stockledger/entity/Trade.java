@@ -63,6 +63,11 @@ public class Trade {
 	@Column(nullable = false)
 	private boolean voided;
 
+	/** 手續費、證交稅照什麼對過（DR-092）；null＝還沒對過。 */
+	@Enumerated(EnumType.STRING)
+	@Column(name = "actual_basis", length = 20)
+	private ActualBasis actualBasis;
+
 	@Column(name = "created_at", nullable = false, updatable = false)
 	private LocalDateTime createdAt;
 
@@ -95,6 +100,28 @@ public class Trade {
 		this.fee = cash ? newFee : null;
 		this.tax = type == TradeType.SELL ? newTax : null;
 		this.amount = type == TradeType.STOCK_DIVIDEND ? BigDecimal.ZERO : newAmount;
+	}
+
+	/** 能不能就地改手續費、證交稅（DR-092）：沒作廢的買進、賣出。 */
+	public boolean actualEditable() {
+		return !voided && (type == TradeType.BUY || type == TradeType.SELL);
+	}
+
+	/** 照對帳單對過手續費、證交稅（金額由呼叫端先用 change 改好）；改成一樣也記下依據，表示已經對過。 */
+	public void markActual(ActualBasis basis) {
+		if (!actualEditable()) {
+			throw new IllegalStateException("只有沒作廢的買進、賣出可以標實際金額");
+		}
+		this.actualBasis = basis;
+	}
+
+	/** 不再標「實際」：改回系統算的，或一般修改改了金額（之前對過的依據不再成立）。 */
+	public void clearActual() {
+		this.actualBasis = null;
+	}
+
+	public ActualBasis getActualBasis() {
+		return actualBasis;
 	}
 
 	public void markVoided() {

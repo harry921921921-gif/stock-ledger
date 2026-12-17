@@ -186,15 +186,20 @@
 				<table class="table">
 					<thead><tr><th>入帳日</th><th>股票</th><th class="num">系統算</th><th class="num">入帳金額</th><th class="num">差額</th><th>狀態</th><th></th></tr></thead>
 					<tbody>
-					<tr th:each="d : ${dividendRecords}" th:id="|dividend-${d.id()}|">
+					<th:block th:each="d : ${dividendRecords}">
+					<tr th:id="|dividend-${d.id()}|">
 						<td th:text="${d.date()}">2026-10-23</td>
 						<td th:text="${d.stockLabel()}">0056 元大高股息</td>
 						<td class="num mono muted" th:text="${@money.plain(d.systemAmount())}">25,256</td>
 						<td class="num mono" th:text="${@money.plain(d.amount())}">25,257</td>
 						<td class="num mono" th:text="${d.difference() == null or d.difference().signum() == 0} ? '' : ${@money.signed(d.difference())}">+1</td>
 						<td><span th:replace="~{fragments/actual-amount :: tag(${d.confirmed()}, ${d.statusLabel()})}">系統算</span></td>
-						<td class="actions"><details th:replace="~{fragments/actual-amount :: editor(@{/stocks/dividends/{id}/actual(id=${d.id()})}, ${d.revertible()} ? @{/stocks/dividends/{id}/revert(id=${d.id()})} : null, ${d.amount()}, ${d.systemAmount()}, |dividend-${d.id()}|)}"></details></td>
+						<td class="actions"><button th:replace="~{fragments/actual-amount :: toggle(|dividend-edit-${d.id()}|, |${d.date()} ${d.stockLabel()} 配息|)}"></button></td>
 					</tr>
+					<tr class="detail-row" th:id="|dividend-edit-${d.id()}|" hidden>
+						<td colspan="7"><div th:replace="~{fragments/actual-amount :: panel(@{/stocks/dividends/{id}/actual(id=${d.id()})}, ${d.revertible()} ? @{/stocks/dividends/{id}/revert(id=${d.id()})} : null, ${d.amount()}, ${d.systemAmount()}, |dividend-${d.id()}|, '實際入帳')}"></div></td>
+					</tr>
+					</th:block>
 					</tbody>
 				</table>
 			</div>
@@ -207,7 +212,8 @@
 				<table class="table">
 					<thead><tr><th>日期</th><th>類型</th><th>股票</th><th class="num">股數</th><th class="num">價格</th><th class="num">手續費</th><th class="num">證交稅</th><th class="num">金額</th><th>帳戶</th><th></th></tr></thead>
 					<tbody>
-					<tr th:each="t : ${v.trades()}" th:id="|trade-${t.id()}|" th:classappend="${t.voided()} ? 'voided-row' : ''">
+					<th:block th:each="t : ${v.trades()}">
+					<tr th:id="|trade-${t.id()}|" th:classappend="${t.voided()} ? 'voided-row' : ''">
 						<td th:text="${t.date()}">2026-10-22</td>
 						<td>
 							<span th:text="${t.typeLabel()}">買進</span>
@@ -219,11 +225,20 @@
 						<td class="num" th:text="${#numbers.formatInteger(t.shares(), 1, 'COMMA')}">1,000</td>
 						<td class="num" th:text="${t.price() != null} ? ${#numbers.formatDecimal(t.price(), 1, 'COMMA', 2, 'POINT')} : '—'">58.75</td>
 						<td class="num" th:text="${t.fee() != null} ? ${@money.plain(t.fee())} : '—'">83</td>
-						<td class="num" th:text="${t.tax() != null} ? ${@money.plain(t.tax())} : '—'">—</td>
+						<td class="num">
+							<span th:text="${t.tax() != null} ? ${@money.plain(t.tax())} : '—'">—</span>
+							<!--/* 手續費＋證交稅的狀態（DR-092 第 2 階段），數字由 TradeService 算好 */-->
+							<th:block th:if="${t.actual() != null}">
+								<br><span th:replace="~{fragments/actual-amount :: tag(${t.actual().confirmed()}, ${t.actual().statusLabel()})}">系統算</span>
+								<span class="muted small mono" th:if="${t.actual().difference() != null}"
+										th:text="|差 ${@money.signed(t.actual().difference())}|">差 −3</span>
+							</th:block>
+						</td>
 						<td class="num" th:text="${@money.plain(t.amount())}">58,833</td>
 						<td th:text="${t.accountName()}">玉山交割戶</td>
 						<td class="actions">
 							<th:block th:unless="${t.voided()}">
+								<th:block th:if="${t.actual() != null}"><button th:replace="~{fragments/actual-amount :: toggle(|trade-edit-${t.id()}|, |${t.date()} ${t.code()} ${t.typeLabel()}|)}"></button></th:block>
 								<a th:unless="${t.typeLabel() == '分割'}" th:href="@{/stocks/trades/{id}/edit(id=${t.id()})}">修改</a>
 								<form class="inline-form inline-form-compact" method="post" th:action="@{/stocks/trades/{id}/void(id=${t.id()})}"
 										data-confirm="確定要作廢這筆交易嗎？自動記的現金異動也會一起作廢，但會留下紀錄。">
@@ -232,6 +247,42 @@
 							</th:block>
 						</td>
 					</tr>
+					<!--/* 照對帳單改手續費、證交稅（賣出還有實際入帳）：整列展開 */-->
+					<tr class="detail-row" th:if="${t.actual() != null}" th:id="|trade-edit-${t.id()}|" hidden>
+						<td colspan="10">
+							<div class="actual-panel">
+								<form method="post" th:action="@{/stocks/trades/{id}/actual(id=${t.id()})}" class="actual-form">
+									<div class="actual-row">
+										<label th:for="|trade-${t.id()}-fee|">手續費</label>
+										<input th:id="|trade-${t.id()}-fee|" name="fee" type="text" inputmode="numeric" class="mono"
+											th:value="${t.fee()}" required>
+										<span class="muted small" th:text="|系統算 ${@money.plain(t.systemFee())}|">系統算 83</span>
+									</div>
+									<th:block th:if="${t.sell()}">
+										<div class="actual-row">
+											<label th:for="|trade-${t.id()}-tax|">證交稅</label>
+											<input th:id="|trade-${t.id()}-tax|" name="tax" type="text" inputmode="numeric" class="mono"
+												th:value="${t.tax()}" required>
+											<span class="muted small" th:text="|系統算 ${@money.plain(t.systemTax())}|">系統算 176</span>
+										</div>
+										<div class="actual-row">
+											<label th:for="|trade-${t.id()}-amount|">實際入帳</label>
+											<input th:id="|trade-${t.id()}-amount|" name="amount" type="text" inputmode="numeric" class="mono"
+												th:value="${t.amount()}" placeholder="空白＝成交金額 − 手續費 − 證交稅">
+										</div>
+									</th:block>
+									<fieldset th:replace="~{fragments/actual-amount :: basis}"></fieldset>
+									<div class="actual-actions">
+										<button type="submit" class="btn btn-primary">存成實際金額</button>
+									</div>
+								</form>
+								<form method="post" th:if="${t.actual().revertible()}" th:action="@{/stocks/trades/{id}/revert(id=${t.id()})}" class="actual-revert">
+									<button type="submit" class="btn-link">改回系統算的</button>
+								</form>
+							</div>
+						</td>
+					</tr>
+					</th:block>
 					</tbody>
 				</table>
 			</div>

@@ -310,6 +310,15 @@ public class CashMovement {
 		return nhiAmount;
 	}
 
+	/**
+	 * 能不能就地改成實際金額（DR-092）：錢實際動過、金額由系統算出來的——配息、借款還本、借款利息，而且沒作廢。
+	 * 其他類型的金額本來就是使用者自己填的（存入、支出）或由事件推算（餘額調整），不用這個表單。
+	 */
+	public boolean actualEditable() {
+		return !voided && (type == CashMovementType.DIVIDEND || type == CashMovementType.LOAN_PRINCIPAL
+				|| type == CashMovementType.LOAN_INTEREST);
+	}
+
 	/** 照存摺、對帳單等改成實際金額（DR-092）；和原本一樣也記下依據，表示已經對過。 */
 	public void confirmActual(BigDecimal actualAmount, ActualBasis basis) {
 		this.amount = actualAmount;

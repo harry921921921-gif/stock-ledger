@@ -202,6 +202,45 @@ public class StockController {
 		return "redirect:/stocks#dividend-" + id;
 	}
 
+	// ---------- 用實際金額取代系統算的：交易的手續費、證交稅（DR-092 第 2 階段） ----------
+
+	@PostMapping("/stocks/trades/{id}/actual")
+	public String confirmTradeActual(@PathVariable Long id, @RequestParam(required = false) String fee,
+			@RequestParam(required = false) String tax, @RequestParam(required = false) String amount,
+			@RequestParam(required = false) ActualBasis basis, @RequestParam(required = false) String otherReason,
+			RedirectAttributes redirect) {
+		try {
+			trades.confirmTradeActual(id, number(fee), number(tax), number(amount), basis, otherReason);
+			redirect.addFlashAttribute("message", "已存成實際金額");
+		}
+		catch (TradeValidationException | CashValidationException ex) {
+			redirect.addFlashAttribute("message", ex.getMessage());
+		}
+		return "redirect:/stocks#trade-" + id;
+	}
+
+	@PostMapping("/stocks/trades/{id}/revert")
+	public String revertTradeActual(@PathVariable Long id, RedirectAttributes redirect) {
+		try {
+			trades.revertTradeActual(id);
+			redirect.addFlashAttribute("message", "已改回系統算的金額");
+		}
+		catch (TradeValidationException | CashValidationException ex) {
+			redirect.addFlashAttribute("message", ex.getMessage());
+		}
+		return "redirect:/stocks#trade-" + id;
+	}
+
+	/** 空白是 null；打錯的數字也當 null（Service 會說「請填…」）。 */
+	private static BigDecimal number(String text) {
+		try {
+			return text == null || text.isBlank() ? null : new BigDecimal(text.strip().replace(",", ""));
+		}
+		catch (NumberFormatException ex) {
+			return null;
+		}
+	}
+
 	@PostMapping("/stocks/dividends/{id}/revert")
 	public String revertDividend(@PathVariable Long id, RedirectAttributes redirect) {
 		try {

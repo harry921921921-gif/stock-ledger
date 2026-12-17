@@ -517,13 +517,15 @@ h3.sub { font-size: 13px; font-weight: 400; margin: 0 0 10px; }
 .amount-tag { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 4px; white-space: nowrap; }
 .amount-system { background: var(--surface-2); color: var(--muted); }
 .amount-actual { background: rgba(52, 211, 153, 0.14); color: var(--down); }
-.actual-edit > summary { list-style: none; cursor: pointer; min-height: 32px; display: inline-flex; align-items: center; }
-.actual-edit > summary::-webkit-details-marker { display: none; }
-.actual-edit[open] { position: relative; }
-.actual-form, .actual-revert { margin-top: 8px; padding: 12px; background: var(--surface-2); border: 1px solid var(--line-strong); border-radius: 6px; text-align: left; min-width: 300px; }
-.actual-revert { padding: 4px 12px; border-top: none; margin-top: 0; }
+/* 就地修改（DR-092 第 2 階段）：按鈕在數字那一列，表單在下面整列展開（detail-row） */
+.actual-toggle { min-height: 44px; min-width: 44px; white-space: nowrap; }
+.actual-panel { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: flex-end; padding: 14px 16px; text-align: left; }
+.actual-form { flex: 1 1 420px; }
+.actual-revert { flex: 0 0 auto; padding-bottom: 4px; }
 .actual-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .actual-row input { width: 120px; }
+.actual-row + .actual-row { margin-top: 6px; }
+.actual-row > label:first-child { min-width: 4.5em; }
 .actual-basis { border: none; padding: 0; margin: 10px 0; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .actual-basis .chip { font-size: 13px; padding: 4px 10px; border: 1px solid var(--line-strong); border-radius: 4px; cursor: pointer; }
 .actual-basis .chip:has(input:checked) { border-color: var(--accent); color: var(--accent); }

@@ -145,10 +145,11 @@ public class OverviewService {
 
 	/** 淨資產變動拆解：利息、支出是減項，畫面顯示負數。 */
 	static List<ChangeItem> changeItems(MonthlyNetWorthChange c) {
-		return List.of(new ChangeItem("股價漲跌（帳面）", c.priceChange()), new ChangeItem("賣出損益", c.realized()),
-				new ChangeItem("配息（已扣二代健保）", c.dividends()), new ChangeItem("利息", c.interest().negate()),
-				new ChangeItem("存入", c.deposits()), new ChangeItem("支出", c.withdrawals().negate()),
-				new ChangeItem("餘額調整", c.adjustments()));
+		return List.of(new ChangeItem("股價漲跌（帳面）", c.priceChange(), false),
+				new ChangeItem("賣出損益", c.realized(), false),
+				new ChangeItem("配息（已扣二代健保）", c.dividends(), true),
+				new ChangeItem("利息", c.interest().negate(), true), new ChangeItem("存入", c.deposits(), true),
+				new ChangeItem("支出", c.withdrawals().negate(), true), new ChangeItem("餘額調整", c.adjustments(), true));
 	}
 
 	private static Slice slice(String label, BigDecimal amount, Segment s, String tone, LoanCard loan,

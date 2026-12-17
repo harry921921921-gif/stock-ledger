@@ -58,8 +58,12 @@ public record OverviewView(BigDecimal netWorth, BigDecimal totalAssets, BigDecim
 	public record NextPayment(String loanName, LocalDate date, BigDecimal amount, String accountName) {
 	}
 
-	/** 淨資產變動拆解的一項：名稱與金額（減項是負數）。 */
-	public record ChangeItem(String label, BigDecimal amount) {
+	/**
+	 * 淨資產變動拆解的一項：名稱與金額（減項是負數）。
+	 * inMovements：這一項是一筆一筆的現金異動（配息、利息、存入、支出、餘額調整），可以點到那個月的全部異動逐筆對、
+	 * 就地改成實際金額（DR-092 第 2 階段）；股價漲跌、賣出損益不是。
+	 */
+	public record ChangeItem(String label, BigDecimal amount, boolean inMovements) {
 	}
 
 	/** 本月資金移動的一類（例如「買進股票」）與金額合計（正數）。 */

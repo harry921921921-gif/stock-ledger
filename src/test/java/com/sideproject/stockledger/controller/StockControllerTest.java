@@ -263,6 +263,32 @@ class StockControllerTest {
 			.andExpect(flash().attribute("message", "實際入帳金額要是正整數"));
 	}
 
+	/** 交易的手續費就地改成實際金額（DR-092 第 2 階段）：展開按鈕與表單列、存好後標「實際 · 照券商對帳單」、可以改回。 */
+	@Test
+	@WithUserDetails(value = "sc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void tradeFeeActualAmountInPlace() throws Exception {
+		buy();
+		Long id = jdbc.queryForObject("SELECT MAX(id) FROM trade WHERE type = 'BUY'", Long.class);
+		long fee = jdbc.queryForObject("SELECT fee FROM trade WHERE id = ?", Long.class, id);
+
+		mvc.perform(get("/stocks"))
+			.andExpect(content().string(containsString("aria-controls=\"trade-edit-" + id + "\"")))
+			.andExpect(content().string(containsString("id=\"trade-edit-" + id + "\" hidden")))
+			.andExpect(content().string(containsString("系統算 " + fee)));
+
+		mvc.perform(post("/stocks/trades/" + id + "/actual").with(csrf()).param("fee", String.valueOf(fee - 1))
+				.param("basis", "STATEMENT"))
+			.andExpect(redirectedUrl("/stocks#trade-" + id));
+		mvc.perform(get("/stocks"))
+			.andExpect(content().string(containsString("實際 · 照券商對帳單")))
+			.andExpect(content().string(containsString("差 −1")))
+			.andExpect(content().string(containsString("改回系統算的")));
+
+		mvc.perform(post("/stocks/trades/" + id + "/revert").with(csrf()))
+			.andExpect(redirectedUrl("/stocks#trade-" + id));
+		assertThat(jdbc.queryForObject("SELECT fee FROM trade WHERE id = ?", Long.class, id)).isEqualTo(fee);
+	}
+
 	/** 預估年配息改成展開式（DR-093）：格子只有數字和 ▸，展開列（預設收起）有下次配息、次數來源、最近除息。 */
 	@Test
 	@WithUserDetails(value = "sc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)

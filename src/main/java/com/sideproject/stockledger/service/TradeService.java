@@ -36,6 +36,7 @@ import com.sideproject.stockledger.calculator.RealizedSale;
 import com.sideproject.stockledger.calculator.StockMetricsCalculator;
 import com.sideproject.stockledger.calculator.NetWorthTrendCalculator;
 import com.sideproject.stockledger.calculator.TradeEvent;
+import com.sideproject.stockledger.dto.ActualCell;
 import com.sideproject.stockledger.dto.AllocationCut;
 import com.sideproject.stockledger.dto.AllocationLine;
 import com.sideproject.stockledger.dto.DividendForm;
@@ -242,7 +243,13 @@ public class TradeService {
 		Priced p = priceEdit(trade, form);
 		String clean = cleanReason(reason);
 		Map<String, String> before = snapshot(trade, allocationText(userId, trade.getId()));
+		boolean feesChanged = !sameAmount(p.fee(), trade.getFee()) || !sameAmount(p.tax(), trade.getTax())
+				|| !sameAmount(p.amount(), trade.getAmount());
 		trade.change(p.date(), p.accountId(), p.shares(), p.price(), p.fee(), p.tax(), p.amount());
+		if (feesChanged) {
+			// 對過的依據只對當時的金額成立；照對帳單改的會在 confirmTradeActual 再標回來（DR-092）
+			trade.clearActual();
+		}
 		trades.flush();
 		allocations.deleteForTrade(userId, trade.getId());
 		saveAllocations(trade, p.loanAllocations());
@@ -966,11 +973,112 @@ public class TradeService {
 			.collect(Collectors.toMap(CashAccount::getId, CashAccount::getName));
 		return all.stream().map(t -> {
 			Stock stock = stockById.get(t.getStockId());
+			SystemFees system = t.actualEditable() ? systemFees(t, stock) : null;
 			return new TradeRow(t.getId(), t.getTradeDate(), t.getType().label(), stock.getCode(), stock.getName(),
 					t.getShares(), t.getPrice(), wholeOrNull(t.getFee()), wholeOrNull(t.getTax()), whole(t.getAmount()),
 					t.getAccountId() == null ? "—" : accountNames.getOrDefault(t.getAccountId(), "—"),
-					revised.contains(t.getId()) && !t.isVoided(), t.isVoided(), auto.contains(t.getId()));
+					revised.contains(t.getId()) && !t.isVoided(), t.isVoided(), auto.contains(t.getId()),
+					system == null ? null : actualCell(t, system), system == null ? null : system.fee(),
+					system == null ? null : system.tax());
 		}).toList();
+	}
+
+	// ---------- 用實際金額取代系統算的：交易的手續費、證交稅（DR-092 第 2 階段） ----------
+
+	/** 系統照交易日的費率算的手續費、證交稅（買進沒有證交稅，為 null）。 */
+	private record SystemFees(BigDecimal fee, BigDecimal tax) {
+
+		BigDecimal total() {
+			return tax == null ? fee : fee.add(tax);
+		}
+
+	}
+
+	private SystemFees systemFees(Trade t, Stock stock) {
+		BigDecimal tradeAmount = FeeCalculator.tradeAmount(t.getShares(), t.getPrice());
+		FeeCalculator.Rates r = feeRates(stock, t.getTradeDate());
+		return new SystemFees(FeeCalculator.fee(tradeAmount, t.getShares(), r),
+				t.getType() == TradeType.SELL ? FeeCalculator.tax(tradeAmount, r) : null);
+	}
+
+	/** 手續費＋證交稅的狀態：對過的「實際 · 依據」；沒對過、和系統算的一樣是「系統算」；其他是「還沒對過」。 */
+	private static ActualCell actualCell(Trade t, SystemFees system) {
+		BigDecimal recorded = t.getTax() == null ? t.getFee() : t.getFee().add(t.getTax());
+		BigDecimal difference = recorded.subtract(system.total());
+		boolean same = difference.signum() == 0;
+		boolean confirmed = t.getActualBasis() != null;
+		String label = confirmed ? "實際 · " + t.getActualBasis().label() : same ? "系統算" : "還沒對過";
+		return new ActualCell(system.total(), same ? null : difference, confirmed, label);
+	}
+
+	/**
+	 * 照對帳單把手續費、證交稅（賣出還有實際入帳）改成實際金額：走一般修改的同一段（寫修改紀錄，原因＝依據；
+	 * 自動記的現金異動跟著改；資金來源不能超過總成本），再標「實際 · 依據」。別人的 → NotFoundException。
+	 * sellAmount：賣出的實際入帳，空白＝成交金額 − 手續費 − 證交稅；買進不用。
+	 */
+	@Transactional
+	public Trade confirmTradeActual(Long id, BigDecimal fee, BigDecimal tax, BigDecimal sellAmount, ActualBasis basis,
+			String otherReason) {
+		Trade trade = findMineActive(id);
+		if (!trade.actualEditable()) {
+			throw new TradeValidationException("只有買進、賣出可以改手續費、證交稅");
+		}
+		if (basis == null) {
+			throw new TradeValidationException("請選依據");
+		}
+		if (fee == null || (trade.getType() == TradeType.SELL && tax == null)) {
+			throw new TradeValidationException(trade.getType() == TradeType.SELL ? "請填手續費和證交稅" : "請填手續費");
+		}
+		String reason = basis.label();
+		if (basis == ActualBasis.OTHER) {
+			String text = cleanReason(otherReason);
+			if (text == null) {
+				throw new TradeValidationException("選「其他」要寫原因");
+			}
+			reason = basis.label() + "：" + text;
+		}
+		Trade edited = edit(id, withFees(trade, fee, tax, sellAmount), reason);
+		changeBasis(edited, basis, reason);
+		return edited;
+	}
+
+	/** 依據也寫修改紀錄（欄位 actualBasis）；金額改了的那次 edit 已經照 snapshot 寫過清掉依據的紀錄。 */
+	private void changeBasis(Trade trade, ActualBasis basis, String reason) {
+		ActualBasis old = trade.getActualBasis();
+		if (old == basis) {
+			return;
+		}
+		if (basis == null) {
+			trade.clearActual();
+		}
+		else {
+			trade.markActual(basis);
+		}
+		trades.flush();
+		revisions.save(TradeRevision.of(trade.getId(), trade.getUserId(), LocalDateTime.now(clock), TradeRevision.EDIT,
+				"actualBasis", old == null ? null : old.name(), basis == null ? null : basis.name(), reason));
+	}
+
+	/** 改回系統算的：手續費、證交稅、賣出入帳照當天費率重算，不再標「實際」。 */
+	@Transactional
+	public Trade revertTradeActual(Long id) {
+		Trade trade = findMineActive(id);
+		if (!trade.actualEditable()) {
+			throw new TradeValidationException("只有買進、賣出可以改手續費、證交稅");
+		}
+		Trade edited = edit(id, withFees(trade, null, null, null), REVERT_REASON);
+		changeBasis(edited, null, REVERT_REASON);
+		return edited;
+	}
+
+	private static final String REVERT_REASON = "改回系統算的";
+
+	/** 原本的交易內容，只換手續費、證交稅、賣出入帳（null＝照系統算的重算）。 */
+	private TradeForm withFees(Trade trade, BigDecimal fee, BigDecimal tax, BigDecimal sellAmount) {
+		TradeForm f = form(trade.getId());
+		return new TradeForm(f.type(), f.date(), f.stockCode(), f.accountId(), f.shares(), f.price(), fee,
+				trade.getType() == TradeType.SELL ? tax : null, trade.getType() == TradeType.SELL ? sellAmount : null,
+				f.allocations());
 	}
 
 	/**
@@ -1045,11 +1153,35 @@ public class TradeService {
 			BigDecimal system = systemDividend(m, events, notices).orElse(null);
 			Stock stock = stockById.get(m.getStockId());
 			boolean confirmed = m.getActualBasis() != null;
-			String status = confirmed ? "實際 · " + m.getActualBasis().label() : system == null ? "還沒對過" : "系統算";
+			// 和全部異動頁同一套（ActualAmountService.cell）：沒對過、和系統算的不一樣（以前用一般修改改過）是「還沒對過」
+			boolean same = system != null && m.getAmount().compareTo(system) == 0;
+			String status = confirmed ? "實際 · " + m.getActualBasis().label() : same ? "系統算" : "還沒對過";
 			rows.add(new DividendRecordRow(m.getId(), m.getMovementDate(), stock.getCode() + " " + stock.getName(),
 					m.getAmount(), system, system == null ? null : m.getAmount().subtract(system), confirmed, status));
 		}
 		return rows;
+	}
+
+	/**
+	 * 好幾筆配息的系統算金額（全部異動頁用，DR-092 第 2 階段）：key＝現金異動 id，找不到除息資料的不在結果裡。
+	 * 算法和 {@link #dividendRecords} 一樣；傳進來的必須是登入者的紀錄。
+	 */
+	@Transactional(readOnly = true)
+	public Map<Long, BigDecimal> systemDividends(Collection<CashMovement> received) {
+		List<CashMovement> list = received.stream()
+			.filter(m -> m.getType() == CashMovementType.DIVIDEND && m.getStockId() != null)
+			.toList();
+		if (list.isEmpty()) {
+			return Map.of();
+		}
+		List<TradeEvent> events = activeTradeEvents(currentUser.id());
+		Set<Long> stockIds = list.stream().map(CashMovement::getStockId).collect(Collectors.toSet());
+		List<Dividend> notices = dividends.findByStockIdInOrderByExDateDesc(stockIds);
+		Map<Long, BigDecimal> result = new HashMap<>();
+		for (CashMovement m : list) {
+			systemDividend(m, events, notices).ifPresent(v -> result.put(m.getId(), v));
+		}
+		return result;
 	}
 
 	/** 把一筆配息改成實際金額（DR-092）：別人的 → NotFoundException。 */
@@ -1226,6 +1358,7 @@ public class TradeService {
 		values.put("tax", plain(t.getTax()));
 		values.put("amount", plain(t.getAmount()));
 		values.put("allocation", allocationText);
+		values.put("actualBasis", t.getActualBasis() == null ? null : t.getActualBasis().name());
 		return values;
 	}
 

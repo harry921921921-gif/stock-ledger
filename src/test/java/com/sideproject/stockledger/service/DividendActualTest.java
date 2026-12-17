@@ -157,6 +157,18 @@ class DividendActualTest {
 		assertThat(row.difference()).isEqualByComparingTo("0");
 	}
 
+	/** 沒對過、但金額和系統算的不一樣（以前用一般修改改過）：標「還沒對過」，不標「系統算」（DR-095）。 */
+	@Test
+	void differentButUncheckedIsNotSystem() {
+		Long id = record("25256");
+		jdbc.update("UPDATE cash_movement SET amount = 25000 WHERE id = ?", id);
+
+		DividendRecordRow row = onlyRow();
+		assertThat(row.confirmed()).isFalse();
+		assertThat(row.statusLabel()).isEqualTo("還沒對過");
+		assertThat(row.difference()).isEqualByComparingTo("-256");
+	}
+
 	/** 選「其他」要寫原因；原因進修改紀錄。 */
 	@Test
 	void otherNeedsReason() {

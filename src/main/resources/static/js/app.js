@@ -105,6 +105,12 @@ document.addEventListener('click', function (event) {
 	var open = row.hidden;
 	row.hidden = !open;
 	button.setAttribute('aria-expanded', String(open));
-	button.textContent = open ? '▾' : '▸';
+	// 就地修改按鈕（DR-092）用文字「✎ 改／收合」；持股表的展開用 ▸／▾
+	if (button.dataset.closedText) {
+		button.textContent = open ? button.dataset.openText : button.dataset.closedText;
+	}
+	else {
+		button.textContent = open ? '▾' : '▸';
+	}
 	button.setAttribute('aria-label', button.getAttribute('aria-label').replace(open ? '展開' : '收合', open ? '收合' : '展開'));
 });

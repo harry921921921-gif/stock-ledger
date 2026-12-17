@@ -194,7 +194,10 @@
 					<div>
 						<ul class="ledger-list">
 							<li th:each="c : ${v.changeItems()}" th:classappend="${c.amount().signum() == 0} ? 'zero'">
-								<span th:text="${c.label()}">股價漲跌（帳面）</span><span class="dots"></span>
+								<!--/* 一筆一筆的現金異動：點到那個月的全部異動逐筆對、就地改成實際金額（DR-092） */-->
+								<a th:if="${c.inMovements() and c.amount().signum() != 0}" th:href="@{/assets/movements(month=${v.month()})}"
+										th:text="${c.label()}" th:title="|看 ${v.month()} 的每一筆，可以改成實際金額|">配息（已扣二代健保）</a>
+								<span th:unless="${c.inMovements() and c.amount().signum() != 0}" th:text="${c.label()}">股價漲跌（帳面）</span><span class="dots"></span>
 								<span class="num" th:classappend="${c.amount().signum() < 0} ? 'negative' : (${c.amount().signum() > 0} ? 'positive' : '')"
 										th:text="${@money.signed(c.amount())}">−181,420</span>
 							</li>

@@ -187,13 +187,13 @@ public class CashMovementService {
 
 	/**
 	 * 用實際金額取代系統算的（DR-092）：改金額、記下依據，寫修改紀錄（原因＝依據；選「其他」時是「其他：原因」）。
-	 * 第 1 階段只開放配息；由 TradeService 呼叫（它知道系統算的金額）。
+	 * 配息、借款還本、借款利息（{@link CashMovement#actualEditable}）；由知道系統算的金額的 Service 呼叫。
 	 */
 	@Transactional
 	public CashMovement confirmActual(Long id, BigDecimal amount, ActualBasis basis, String otherReason) {
 		CashMovement m = findMineForEdit(id);
-		if (m.getType() != CashMovementType.DIVIDEND) {
-			throw new CashValidationException("這筆不是配息紀錄");
+		if (!m.actualEditable()) {
+			throw new CashValidationException(NOT_ACTUAL_EDITABLE);
 		}
 		if (basis == null) {
 			throw new CashValidationException("請選依據");
@@ -216,12 +216,14 @@ public class CashMovementService {
 		return flush(m);
 	}
 
+	static final String NOT_ACTUAL_EDITABLE = "這筆不能改成實際金額（只有配息、借款還本、借款利息可以）";
+
 	/** 改回系統算的金額（DR-092），寫修改紀錄。 */
 	@Transactional
 	public CashMovement revertActual(Long id, BigDecimal systemAmount) {
 		CashMovement m = findMineForEdit(id);
-		if (m.getType() != CashMovementType.DIVIDEND) {
-			throw new CashValidationException("這筆不是配息紀錄");
+		if (!m.actualEditable()) {
+			throw new CashValidationException(NOT_ACTUAL_EDITABLE);
 		}
 		Map<String, String> before = snapshot(m);
 		m.revertToSystem(systemAmount);
