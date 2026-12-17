@@ -916,7 +916,8 @@ public class TradeService {
 						: PortfolioCalculator.sharesOn(events, stock.getId(), x.exDate().minusDays(1));
 				return shares <= 0 ? null
 						: new DividendOutlook.NextDividend(x.payDate(), x.exDate(), x.cashPerShare(),
-								netDividend(x.exDate(), x.cashPerShare(), shares));
+								netDividend(x.exDate(), x.cashPerShare(), stockRatioOn(notices, x.exDate()),
+										stock.parValueForNhi(), shares));
 			})
 			.orElse(null);
 		List<DividendOutlook.RecentDividend> recent = DividendScheduleCalculator.recent(list, today, RECENT_EX_DIVIDENDS)
@@ -1110,12 +1111,9 @@ public class TradeService {
 				continue;
 			}
 			BigDecimal gross = StockMetricsCalculator.cashDividend(shares, d.getCashPerShare());
-			// 二代健保依除息日當時的費率與門檻（股票股利的部分見問題清單）
-			BigDecimal rate = rates.findEffective(RateKind.NHI_SUPPLEMENT_RATE, d.getExDate()).orElse(BigDecimal.ZERO);
-			BigDecimal threshold = rates.findEffective(RateKind.NHI_SUPPLEMENT_THRESHOLD, d.getExDate())
-				.orElse(MAX_AMOUNT);
-			BigDecimal nhi = StockMetricsCalculator.nhi(gross, 0, rate, threshold);
 			Stock stock = stockById.get(d.getStockId());
+			// 二代健保依除息日當時的費率與門檻；同一次有配股的，配股照實際面額一起算（DR-097）
+			BigDecimal nhi = nhiOf(d.getExDate(), gross, d.getStockRatio(), stock.parValueForNhi(), shares);
 			result.add(new DividendSuggestion(stock.getCode(), stock.getName(), d.getExDate(), shares,
 					trim(d.getCashPerShare()), gross, nhi, gross.subtract(nhi)));
 		}
@@ -1216,14 +1214,34 @@ public class TradeService {
 
 	/** 應領 − 二代健保（除息日當時的費率與門檻）。 */
 	private BigDecimal netDividend(Dividend d, long shares) {
-		return netDividend(d.getExDate(), d.getCashPerShare(), shares);
+		BigDecimal par = stocks.findById(d.getStockId()).map(Stock::parValueForNhi).orElse(Stock.DEFAULT_PAR_VALUE);
+		return netDividend(d.getExDate(), d.getCashPerShare(), d.getStockRatio(), par, shares);
 	}
 
-	private BigDecimal netDividend(LocalDate exDate, BigDecimal cashPerShare, long shares) {
+	private BigDecimal netDividend(LocalDate exDate, BigDecimal cashPerShare, BigDecimal stockRatio, BigDecimal parValue,
+			long shares) {
 		BigDecimal gross = StockMetricsCalculator.cashDividend(shares, cashPerShare);
+		return gross.subtract(nhiOf(exDate, gross, stockRatio, parValue, shares));
+	}
+
+	/**
+	 * 一次股利的二代健保：現金 ＋ 同一次配股的股數 × 實際面額（DR-097），除息日當時的費率與門檻。
+	 * 從現金股利扣；只配股、沒有現金的那次不會有入帳，這裡不處理。
+	 */
+	private BigDecimal nhiOf(LocalDate exDate, BigDecimal gross, BigDecimal stockRatio, BigDecimal parValue, long shares) {
 		BigDecimal rate = rates.findEffective(RateKind.NHI_SUPPLEMENT_RATE, exDate).orElse(BigDecimal.ZERO);
 		BigDecimal threshold = rates.findEffective(RateKind.NHI_SUPPLEMENT_THRESHOLD, exDate).orElse(MAX_AMOUNT);
-		return gross.subtract(StockMetricsCalculator.nhi(gross, 0, rate, threshold));
+		return StockMetricsCalculator.nhi(gross, StockMetricsCalculator.stockDividendShares(shares, stockRatio), parValue,
+				rate, threshold);
+	}
+
+	/** 同一天除權的每股配股（沒有就 null）。 */
+	private static BigDecimal stockRatioOn(List<Dividend> notices, LocalDate exDate) {
+		return notices.stream()
+			.filter(d -> d.getExDate().equals(exDate) && d.getStockRatio() != null)
+			.map(Dividend::getStockRatio)
+			.findFirst()
+			.orElse(null);
 	}
 
 	private List<TradeEvent> activeTradeEvents(Long userId) {

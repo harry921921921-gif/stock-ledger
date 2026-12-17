@@ -299,6 +299,25 @@ class TradeServiceTest {
 	}
 
 	/**
+	 * 二代健保的配股照實際面額（DR-097）：現金 18,000 ＋ 同一天配股 200 股。面額 10 元 → 20,000 達門檻扣 422；
+	 * 彈性面額 1 元 → 18,200 沒達門檻不扣。
+	 */
+	@Test
+	void nhiCountsStockDividendAtActualParValue() {
+		service.create(new TradeForm(TradeType.OPENING, today.minusDays(30), "0056", null, 1000L,
+				new BigDecimal("33"), null, null, null, List.of()));
+		jdbc.update("INSERT INTO dividend (stock_id, ex_date, cash_per_share, stock_ratio, updated_at) VALUES (?, ?, 18, 0.2, NOW())",
+				etf, today.minusDays(1));
+
+		assertThat(service.view().dividendSuggestions()).singleElement()
+			.satisfies(s -> assertThat(s.nhi()).isEqualByComparingTo("422"));
+
+		jdbc.update("UPDATE stock SET par_value = 1 WHERE id = ?", etf);
+		assertThat(service.view().dividendSuggestions()).singleElement()
+			.satisfies(s -> assertThat(s.nhi()).isEqualByComparingTo("0"));
+	}
+
+	/**
 	 * 配息：已經除息、還沒記入帳的會列成建議（應領金額、二代健保）；記了實際入帳後就不再建議，累計配息增加。
 	 */
 	@Test

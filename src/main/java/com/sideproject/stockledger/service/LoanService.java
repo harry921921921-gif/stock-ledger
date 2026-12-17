@@ -90,6 +90,7 @@ public class LoanService {
 
 	private static final LocalDate MIN_DATE = LocalDate.of(2000, 1, 1);
 	private static final BigDecimal MAX_AMOUNT = new BigDecimal("1e12");
+	/** 設定頁連預設列都沒有時的借款年利率上限（V23 已寫入全域預設 30%，DR-097）。 */
 	private static final BigDecimal MAX_RATE_PERCENT = new BigDecimal("30");
 	private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
 	/** 設定頁連預設列都沒有時的最後防線（V17 已寫入全域預設 150%、130%、166%，DR-086）。 */
@@ -1939,13 +1940,16 @@ public class LoanService {
 		}
 	}
 
-	/** 百分比 → 比率；0～30%，小數最多 4 位。 */
-	private static BigDecimal toRate(BigDecimal percent) {
+	/** 百分比 → 比率；0～上限（設定頁的「借款年利率上限」，預設 30%，DR-097），小數最多 4 位。 */
+	private BigDecimal toRate(BigDecimal percent) {
 		if (percent == null) {
 			throw new LoanValidationException("請輸入年利率");
 		}
-		if (percent.signum() < 0 || percent.compareTo(MAX_RATE_PERCENT) > 0) {
-			throw new LoanValidationException("年利率要在 0～30% 之間");
+		BigDecimal max = rateSettings.findEffective(RateKind.LOAN_RATE_MAX, today())
+			.map(r -> r.multiply(HUNDRED).stripTrailingZeros())
+			.orElse(MAX_RATE_PERCENT);
+		if (percent.signum() < 0 || percent.compareTo(max) > 0) {
+			throw new LoanValidationException("年利率要在 0～" + max.toPlainString() + "% 之間");
 		}
 		if (percent.stripTrailingZeros().scale() > 4) {
 			throw new LoanValidationException("年利率小數最多 4 位");

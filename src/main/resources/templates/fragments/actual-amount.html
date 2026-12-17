@@ -13,6 +13,10 @@
 <span th:fragment="tag(confirmed, label)" class="amount-tag" th:classappend="${confirmed} ? 'amount-actual' : 'amount-system'"
 	th:text="${label}">系統算</span>
 
+<!--/* 短標籤（表格擠的地方）：顯示「實際」，完整的「實際 · 照券商對帳單」放在 title */-->
+<span th:fragment="shortTag(cell)" class="amount-tag" th:classappend="${cell.confirmed()} ? 'amount-actual' : 'amount-system'"
+	th:title="${cell.statusLabel()}" th:text="${cell.shortLabel()}">實際</span>
+
 <!--/* 展開按鈕：rowId＝下面 detail-row 的 id；what＝讀給螢幕閱讀器的「哪一筆」 */-->
 <button th:fragment="toggle(rowId, what)" type="button" class="btn-link expand-toggle actual-toggle"
 	aria-expanded="false" th:attr="aria-controls=${rowId},aria-label=|展開 ${what} 的實際金額表單|"

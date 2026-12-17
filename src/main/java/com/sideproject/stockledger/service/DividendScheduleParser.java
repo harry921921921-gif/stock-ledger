@@ -4,6 +4,8 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -129,6 +131,47 @@ final class DividendScheduleParser {
 			}
 		}
 		return result;
+	}
+
+	/**
+	 * 公開資訊觀測站股利分派公告的「普通股每股面額」（最後一欄，例如「新台幣10.0000元」），二代健保用（DR-097）。
+	 * 找不到這一欄（網站改版）回傳空的，不擋發放日（面額照預設 10 元）；認不出來的列略過，同一檔以表格裡後面的為準。
+	 */
+	static Map<String, BigDecimal> parseMopsParValues(String html) {
+		List<List<String>> rows = htmlRows(html);
+		int top = -1;
+		for (int i = 0; i < rows.size(); i++) {
+			if (!rows.get(i).isEmpty() && "公司代號".equals(rows.get(i).get(0))) {
+				top = i;
+				break;
+			}
+		}
+		Map<String, BigDecimal> result = new LinkedHashMap<>();
+		if (top < 0 || top + 1 >= rows.size() || !"普通股每股面額".equals(rows.get(top).get(rows.get(top).size() - 1))) {
+			return result;
+		}
+		for (List<String> row : rows.subList(top + 2, rows.size())) {
+			if (row.size() < 19 || row.get(0).isBlank() || "公司代號".equals(row.get(0))) {
+				continue;
+			}
+			BigDecimal par = parValue(row.get(18));
+			if (par != null) {
+				result.put(row.get(0).strip(), par);
+			}
+		}
+		return result;
+	}
+
+	/** 「新台幣10.0000元」→ 10；不是這個樣子就 null。 */
+	static BigDecimal parValue(String text) {
+		String t = text == null ? "" : text.replace("新台幣", "").replace("元", "").replace(",", "").strip();
+		try {
+			BigDecimal v = new BigDecimal(t);
+			return v.signum() > 0 ? v.stripTrailingZeros() : null;
+		}
+		catch (NumberFormatException ex) {
+			return null;
+		}
 	}
 
 	/** 證交所 ETF e添富配息清單：除息交易日、收益分配發放日、每單位金額（還沒決定時空白）。 */

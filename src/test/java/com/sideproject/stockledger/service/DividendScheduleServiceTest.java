@@ -3,6 +3,7 @@ package com.sideproject.stockledger.service;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Clock;
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
@@ -128,6 +129,20 @@ class DividendScheduleServiceTest {
 			.containsExactly("0056 " + pay, "2330 " + pay);
 		// 同樣的資料再抓一次不算有改
 		assertThat(service.refreshPayDates()).isZero();
+	}
+
+	/** 普通股每股面額（DR-097）：MOPS 表格最後一欄存到股票；不寫進發放日的筆數。 */
+	@Test
+	void parValueFromMops() {
+		twse.mopsSii = FakeTwseConfig.FakeTwseClient.MOPS_EMPTY
+			.replace("<th>股票股利</th><th>現金股利</th></tr>", "<th>股票股利</th><th>現金股利</th><th>e</th><th>f</th><th>g</th><th>h</th><th>i</th><th>j</th><th>k</th><th>普通股每股面額</th></tr>")
+			.replace("</table>", "<tr><td>2330</td><td>台積電</td><td>114年</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td>"
+					+ "<td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td>新台幣1.0000元</td></tr></table>");
+
+		service.refreshPayDates();
+
+		assertThat(jdbc.queryForObject("SELECT par_value FROM stock WHERE code = '2330'", BigDecimal.class))
+			.isEqualByComparingTo("1");
 	}
 
 	/** 櫃買 ETF 沒有除息日：用金額對到發放日前 60 天內最近的除息；只查最近 90 天內除息、還沒有發放日的。 */

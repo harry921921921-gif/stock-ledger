@@ -34,6 +34,8 @@ public enum RateKind {
 	PLEDGE_WARN_DEFAULT("質押預設提醒線", Scope.PERSONAL, Unit.RATIO),
 	PLEDGE_CALL_DEFAULT("質押預設追繳線", Scope.PERSONAL, Unit.RATIO),
 	PLEDGE_TOPUP_DEFAULT("質押預設補繳目標", Scope.PERSONAL, Unit.RATIO),
+	/** 輸入借款年利率時的上限（擋打錯字，DR-097）。 */
+	LOAN_RATE_MAX("借款年利率上限", Scope.PERSONAL, Unit.RATIO),
 	/** 提醒天數（spec 4.5-5、DR-087）：借款到期前幾天開始提醒（4.8a-5）。 */
 	LOAN_DUE_REMINDER_DAYS("借款到期提醒天數", Scope.PERSONAL, Unit.DAYS),
 	/** 現金帳戶超過幾天沒對帳要提醒（4.6-7）。 */

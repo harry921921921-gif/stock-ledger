@@ -17,4 +17,10 @@ public record ActualCell(BigDecimal systemAmount, BigDecimal difference, boolean
 		return confirmed && systemAmount != null;
 	}
 
+	/** 表格太擠時的短標籤（「實際 · 照存摺」→「實際」），完整的放在滑鼠停留提示。 */
+	public String shortLabel() {
+		int dot = statusLabel.indexOf(" · ");
+		return dot < 0 ? statusLabel : statusLabel.substring(0, dot);
+	}
+
 }

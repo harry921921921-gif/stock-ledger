@@ -455,6 +455,25 @@ class LoanServiceTest {
 				new BigDecimal("400000"), new BigDecimal("2.5"), null, bank, 5, 60, thisMonth.plusMonths(1), null);
 	}
 
+	/** 借款年利率上限在設定頁改（DR-097）：預設 30%；自己改成 40% 以後 35% 就收。 */
+	@Test
+	void rateMaxFromSettings() {
+		Loan first = service.create(existingCredit());
+		Long userId = first.getUserId();
+		rejects(f -> withRate(f, "35"), "年利率要在 0～30% 之間");
+
+		jdbc.update("INSERT INTO rate_setting (user_id, kind, value, effective_date, created_at) "
+				+ "VALUES (?, 'LOAN_RATE_MAX', 0.40, ?, NOW())", userId, today.minusYears(1));
+
+		try {
+			assertThat(service.create(withRate(existingCredit(), "35")).getId()).isNotNull();
+			rejects(f -> withRate(f, "41"), "年利率要在 0～40% 之間");
+		}
+		finally {
+			jdbc.update("DELETE FROM rate_setting WHERE kind = 'LOAN_RATE_MAX' AND user_id IS NOT NULL");
+		}
+	}
+
 	private void rejects(UnaryOperator<LoanForm> change, String message) {
 		assertThatThrownBy(() -> service.create(change.apply(existingCredit())))
 			.isInstanceOf(LoanValidationException.class)

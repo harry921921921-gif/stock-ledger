@@ -1,5 +1,6 @@
 package com.sideproject.stockledger.entity;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 import jakarta.persistence.Column;
@@ -15,6 +16,9 @@ import jakarta.persistence.Table;
 @Entity
 @Table(name = "stock")
 public class Stock {
+
+	/** 一般股票的面額每股 10 元。 */
+	public static final BigDecimal DEFAULT_PAR_VALUE = BigDecimal.TEN;
 
 	@Id
 	@GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -36,6 +40,10 @@ public class Stock {
 
 	@Column(name = "dividends_per_year")
 	private Integer dividendsPerYear;
+
+	/** 普通股每股面額（DR-097）；null＝還沒從公開資訊觀測站抓到。 */
+	@Column(name = "par_value", precision = 12, scale = 4)
+	private BigDecimal parValue;
 
 	@Column(name = "updated_at", nullable = false)
 	private LocalDateTime updatedAt;
@@ -65,6 +73,25 @@ public class Stock {
 			this.name = newName;
 			this.updatedAt = now;
 		}
+	}
+
+	/** 公開資訊觀測站公告的面額不一樣就更新；回傳有沒有改。 */
+	public boolean updateParValue(BigDecimal value, LocalDateTime now) {
+		if (value == null || value.signum() <= 0 || (parValue != null && parValue.compareTo(value) == 0)) {
+			return false;
+		}
+		this.parValue = value;
+		this.updatedAt = now;
+		return true;
+	}
+
+	/** 算二代健保用的面額：抓到的實際面額，沒抓到照一般的每股 10 元（spec 4.2-5、DR-097）。 */
+	public BigDecimal parValueForNhi() {
+		return parValue != null ? parValue : DEFAULT_PAR_VALUE;
+	}
+
+	public BigDecimal getParValue() {
+		return parValue;
 	}
 
 	public void setDividendsPerYear(Integer times, LocalDateTime now) {

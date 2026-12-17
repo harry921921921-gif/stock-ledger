@@ -282,7 +282,7 @@
 							<span th:text="${t.tax() != null} ? ${@money.plain(t.tax())} : '—'">—</span>
 							<!--/* 手續費＋證交稅的狀態（DR-092 第 2 階段），數字由 TradeService 算好 */-->
 							<th:block th:if="${t.actual() != null}">
-								<br><span th:replace="~{fragments/actual-amount :: tag(${t.actual().confirmed()}, ${t.actual().statusLabel()})}">系統算</span>
+								<br><span th:replace="~{fragments/actual-amount :: shortTag(${t.actual()})}">系統算</span>
 								<span class="muted small mono" th:if="${t.actual().difference() != null}"
 										th:text="|差 ${@money.signed(t.actual().difference())}|">差 −3</span>
 							</th:block>

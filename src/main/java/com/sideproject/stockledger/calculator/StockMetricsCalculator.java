@@ -12,8 +12,6 @@ public final class StockMetricsCalculator {
 
 	private static final int SCALE = 10;
 	private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
-	/** 股票股利以面額每股 10 元計算二代健保（spec 4.2-5）。 */
-	private static final BigDecimal FACE_VALUE = BigDecimal.TEN;
 
 	private StockMetricsCalculator() {
 	}
@@ -43,15 +41,24 @@ public final class StockMetricsCalculator {
 	}
 
 	/**
-	 * 二代健保補充保費：單次股利（現金股利 ＋ 股票股利面額）達門檻才扣，四捨五入到元（spec 5.2）。
+	 * 二代健保補充保費：單次股利（現金股利 ＋ 配股股數 × 每股面額）達門檻才扣，四捨五入到元（spec 5.2）。
+	 * 面額照公司實際的（DR-097），一般是 10 元，彈性面額的公司可能是 1 元、5 元。
 	 */
-	public static BigDecimal nhi(BigDecimal cashDividend, long stockDividendShares, BigDecimal rate,
-			BigDecimal threshold) {
-		BigDecimal base = cashDividend.add(FACE_VALUE.multiply(BigDecimal.valueOf(stockDividendShares)));
+	public static BigDecimal nhi(BigDecimal cashDividend, long stockDividendShares, BigDecimal parValue,
+			BigDecimal rate, BigDecimal threshold) {
+		BigDecimal base = cashDividend.add(parValue.multiply(BigDecimal.valueOf(stockDividendShares)));
 		if (base.compareTo(threshold) < 0) {
 			return BigDecimal.ZERO;
 		}
 		return base.multiply(rate).setScale(0, RoundingMode.HALF_UP);
+	}
+
+	/** 配股股數 ＝ 持有股數 × 每股配股（股），無條件捨去到整股（不足一股的公司折發現金）。 */
+	public static long stockDividendShares(long shares, BigDecimal perShare) {
+		if (perShare == null || perShare.signum() <= 0) {
+			return 0;
+		}
+		return perShare.multiply(BigDecimal.valueOf(shares)).setScale(0, RoundingMode.DOWN).longValueExact();
 	}
 
 	/** 應領現金股利 ＝ 持有股數 × 每股現金股利，無條件捨去到元（我的判斷）。 */

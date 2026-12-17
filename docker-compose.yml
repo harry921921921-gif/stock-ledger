@@ -24,7 +24,8 @@ services:
     ports:
       - "127.0.0.1:3307:3306"
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${DB_ROOT_PASSWORD}"]
+      # 密碼不放在指令列（DR-097）：$$ 讓 compose 不替換，容器執行時才從自己的環境變數讀；MYSQL_PWD 不會出現在 ps 裡
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_ROOT_PASSWORD\" mysqladmin ping -h localhost -u root"]
       interval: 10s
       timeout: 5s
       retries: 10

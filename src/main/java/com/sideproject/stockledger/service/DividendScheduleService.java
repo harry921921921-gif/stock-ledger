@@ -1,5 +1,6 @@
 package com.sideproject.stockledger.service;
 
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
@@ -9,6 +10,7 @@ import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
@@ -170,12 +172,16 @@ public class DividendScheduleService {
 		int year = today.getYear();
 		LocalDateTime now = LocalDateTime.now(clock);
 		List<PayDateNotice> notices = new ArrayList<>();
+		// 普通股每股面額（DR-097）：同一張表，去年的先放、今年的蓋過去
+		Map<String, BigDecimal> parValues = new LinkedHashMap<>();
 		try {
 			for (int y : new int[] { year - 1, year }) {
-				notices.addAll(DividendScheduleParser.parseMopsPayDates(twse.mopsPayDatesHtml(StockMarket.TWSE, y - ROC_OFFSET)));
-				sleep();
-				notices.addAll(DividendScheduleParser.parseMopsPayDates(twse.mopsPayDatesHtml(StockMarket.TPEX, y - ROC_OFFSET)));
-				sleep();
+				for (StockMarket market : new StockMarket[] { StockMarket.TWSE, StockMarket.TPEX }) {
+					String html = twse.mopsPayDatesHtml(market, y - ROC_OFFSET);
+					notices.addAll(DividendScheduleParser.parseMopsPayDates(html));
+					parValues.putAll(DividendScheduleParser.parseMopsParValues(html));
+					sleep();
+				}
 				notices.addAll(DividendScheduleParser.parseTwseEtfPayDates(twse.twseEtfPayDatesHtml(y)));
 				sleep();
 			}
@@ -190,6 +196,7 @@ public class DividendScheduleService {
 		try {
 			Integer written = transaction.execute(status -> {
 				int count = applyPayDates(notices, now);
+				applyParValues(parValues, now);
 				logs.save(PriceUpdateLog.of(now, PriceUpdateLog.PAY_DATES, today, count, OK));
 				return count;
 			});
@@ -235,6 +242,17 @@ public class DividendScheduleService {
 			}
 		}
 		return count;
+	}
+
+	/** 公告的面額和存的不一樣就更新（不算進發放日的筆數）。 */
+	private void applyParValues(Map<String, BigDecimal> parValues, LocalDateTime now) {
+		Map<String, Stock> byCode = stocksByCode();
+		parValues.forEach((code, par) -> {
+			Stock stock = byCode.get(code);
+			if (stock != null) {
+				stock.updateParValue(par, now);
+			}
+		});
 	}
 
 	/** 最近 90 天內（含以後）除息、還沒有發放日的上櫃 ETF 代號。 */

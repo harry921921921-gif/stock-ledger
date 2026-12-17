@@ -87,6 +87,16 @@ class DividendScheduleParserTest {
 				new PayDateNotice("1101", LocalDate.of(2025, 7, 2), LocalDate.of(2025, 7, 29), new BigDecimal("1.0")));
 	}
 
+	/** 普通股每股面額（DR-097）：最後一欄「新台幣10.0000元」→ 10；沒有這一欄就是空的。 */
+	@Test
+	void mopsParValues() {
+		assertThat(DividendScheduleParser.parseMopsParValues(MOPS)).containsOnlyKeys("2330", "1101", "9999")
+			.allSatisfy((code, par) -> assertThat(par).isEqualByComparingTo("10"));
+		assertThat(DividendScheduleParser.parValue("新台幣1.0000元")).isEqualByComparingTo("1");
+		assertThat(DividendScheduleParser.parValue("&nbsp;")).isNull();
+		assertThat(DividendScheduleParser.parseMopsParValues(MOPS.replace("普通股每股面額", "其他"))).isEmpty();
+	}
+
 	@Test
 	void mopsHeaderChangedThrows() {
 		assertThatThrownBy(() -> DividendScheduleParser.parseMopsPayDates(MOPS.replace("現金股利發放日", "發放日")))
