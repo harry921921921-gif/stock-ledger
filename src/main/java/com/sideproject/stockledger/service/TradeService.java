@@ -197,7 +197,27 @@ public class TradeService {
 		if (form.type() == null) {
 			throw new TradeValidationException("請選擇交易類型");
 		}
-		return price(form.type(), form, null);
+		Priced p = price(form.type(), form, null);
+		if (form.type() != TradeType.SPLIT) {
+			checkNoLaterSplit(currentUser.id(), p.stock(), p.date());
+		}
+		return p;
+	}
+
+	/**
+	 * 分割存的是「增加的股數」（DR-058），不是比例：在分割日以前新增、修改、作廢交易，分割不會跟著重算，持股和擔保
+	 * 股數就錯了。所以擋下來，請使用者先作廢分割、改好交易再重新記分割（DR-088）。同一天的交易排在分割之後，不受影響。
+	 */
+	private void checkNoLaterSplit(Long userId, Stock stock, LocalDate date) {
+		trades.findByUserIdAndVoidedFalse(userId).stream()
+			.filter(t -> t.getType() == TradeType.SPLIT && t.getStockId().equals(stock.getId())
+					&& t.getTradeDate().isAfter(date))
+			.map(Trade::getTradeDate)
+			.min(Comparator.naturalOrder())
+			.ifPresent(splitDate -> {
+				throw new TradeValidationException(stock.getCode() + " 在 " + splitDate + " 有分割，分割以前的交易要先到股票頁"
+						+ "作廢那筆分割，記好或改好以後再重新記分割");
+			});
 	}
 
 	private Trade newTrade(Long userId, TradeType type, Priced p) {
@@ -253,7 +273,10 @@ public class TradeService {
 				staleOrSubmitted(repriced, form.tax(), trade.getTax()),
 				trade.getType() == TradeType.SELL ? staleOrSubmitted(repriced, form.amount(), trade.getAmount()) : null,
 				form.allocations());
-		return price(trade.getType(), withStock, trade.getId());
+		Priced p = price(trade.getType(), withStock, trade.getId());
+		LocalDate earlier = p.date().isBefore(trade.getTradeDate()) ? p.date() : trade.getTradeDate();
+		checkNoLaterSplit(trade.getUserId(), stock, earlier);
+		return p;
 	}
 
 	/**
@@ -305,6 +328,9 @@ public class TradeService {
 	public void voidTrade(Long id, String reason) {
 		Long userId = currentUser.id();
 		Trade trade = findMineForEdit(id);
+		if (trade.getType() != TradeType.SPLIT) {
+			checkNoLaterSplit(userId, stocks.findById(trade.getStockId()).orElseThrow(), trade.getTradeDate());
+		}
 		String clean = cleanReason(reason);
 		revisions.save(TradeRevision.of(trade.getId(), userId, LocalDateTime.now(clock), TradeRevision.VOID, "voided",
 				"false", "true", clean));

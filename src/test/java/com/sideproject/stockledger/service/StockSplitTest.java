@@ -186,6 +186,29 @@ class StockSplitTest {
 			.hasMessageContaining("質押擔保");
 	}
 
+	/**
+	 * 分割存的是增加的股數（DR-058）：分割日以前再新增、修改、作廢交易，分割不會重算，所以擋下來（DR-088）。
+	 * 分割日當天以後的交易不受影響；作廢分割本身可以。
+	 */
+	@Test
+	void tradesBeforeRecordedSplitAreBlocked() {
+		Trade first = trades.create(opening("00662", PLEDGE_DAY, 1000L, "115.70"));
+		Trade split = splits.record(new SplitForm(SPLIT_DAY, "00662", 5));
+
+		assertThatThrownBy(() -> trades.create(opening("00662", PLEDGE_DAY.plusDays(1), 1000L, "110")))
+			.isInstanceOf(TradeValidationException.class)
+			.hasMessageContaining("2026-08-17 有分割");
+		assertThatThrownBy(() -> trades.voidTrade(first.getId(), "記錯"))
+			.isInstanceOf(TradeValidationException.class)
+			.hasMessageContaining("先到股票頁作廢那筆分割");
+		assertThatThrownBy(() -> trades.edit(first.getId(), opening("00662", PLEDGE_DAY, 2000L, "115.70"), "改股數"))
+			.isInstanceOf(TradeValidationException.class);
+
+		trades.create(opening("00662", SPLIT_DAY.plusDays(1), 1000L, "23"));
+		trades.voidTrade(split.getId(), "重記");
+		trades.create(opening("00662", PLEDGE_DAY.plusDays(1), 1000L, "110"));
+	}
+
 	/** 一般的新增交易不能記分割（要走分割表單，擔保才會一起改）。 */
 	@Test
 	void genericCreateRejectsSplit() {
