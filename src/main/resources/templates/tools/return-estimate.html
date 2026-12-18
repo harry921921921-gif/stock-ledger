@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" xmlns:th="http://www.thymeleaf.org">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>試算 · 台股資產帳本</title>
+	<link rel="stylesheet" th:href="@{/css/app.css}">
+	<script th:src="@{/js/app.js}" defer></script>
+</head>
+<body>
+<!-- 試算 · 報酬計算機（spec 5.7，DR-101、DR-102）。數字都由 ReturnEstimateService／ReturnEstimateCalculator 算好，這裡只負責顯示。 -->
+<div class="app" th:with="v=${view}, f=${view.form()}, s=${view.stock()}">
+	<aside th:replace="~{fragments/layout :: sidebar('tools')}"></aside>
+	<main class="content">
+		<div class="page-header">
+			<div>
+				<h1>試算 · 報酬計算機</h1>
+				<p class="muted">填年化報酬率、持有年數和投入金額，算幾年後會有多少。不知道報酬率填多少，可以選一檔股票，帶入它成立以來的含息年化報酬率。</p>
+			</div>
+		</div>
+
+		<form method="get" th:action="@{/tools/return-estimate}" th:object="${form}">
+
+		<!-- 從股票帶入（選填） -->
+		<section class="panel" aria-label="從股票帶入">
+			<div class="est-picker">
+				<div class="est-picker-field">
+					<label for="stockCode">從股票帶入年化報酬率（選填）</label>
+					<input id="stockCode" type="text" name="stockCode" list="stock-list" th:value="${f.stockCode()}"
+						placeholder="輸入代號或名稱，例如 0050" autocomplete="off">
+					<datalist id="stock-list">
+						<option th:each="o : ${v.stocks()}" th:value="${o.code()}" th:text="${o.name()}">元大台灣50</option>
+					</datalist>
+				</div>
+				<div><button type="submit" name="action" value="apply" class="btn btn-secondary">帶入</button></div>
+			</div>
+
+			<div class="alert alert-info est-notice" th:unless="${v.progress().ready()}">
+				正在向證交所、櫃買中心準備歷史資料（第一次約 6 分鐘，只需要準備一次）。完成前不能從股票帶入，但可以直接自己填年化報酬率。
+				<span class="muted" th:text="|已完成 ${v.progress().doneYears()} / ${v.progress().totalYears()} 年|">已完成 9 / 44 年</span>
+			</div>
+
+			<th:block th:if="${s != null}">
+				<p class="alert alert-error est-notice" th:if="${s.problem() != null}" th:text="${s.problem()}">查不到收盤價，算不出來</p>
+				<dl class="est-facts" th:if="${s.problem() == null}">
+					<dt>股票</dt>
+					<dd th:text="|${s.code()} ${s.name()}（${s.kindLabel()}，${s.marketLabel()}）|">0050 元大台灣50（ETF，上市）</dd>
+					<dt>期間</dt>
+					<dd th:text="${s.note() == null} ? |${s.start()} 成立 → ${s.end()}，${s.periodText()}| : |${s.start()} → ${s.end()}，${s.periodText()}|">2003-06-30 成立 → 2026-12-18，23 年 5 個月</dd>
+					<th:block th:if="${s.result().annualizedPercent() != null}">
+						<dt>含息年化</dt>
+						<dd th:classappend="${s.result().annualizedPercent().signum() >= 0} ? 'positive' : 'negative'"
+							th:text="|${s.result().annualizedPercent()}%|">10.00%</dd>
+						<dt>含息總報酬</dt>
+						<dd th:text="|${s.result().multiple()} 倍（期間內配息全部再買回，已調整分割與減資）|">9.3700 倍</dd>
+					</th:block>
+					<th:block th:if="${s.result().annualizedPercent() == null}">
+						<dt>期間報酬</dt>
+						<dd th:classappend="${s.result().periodPercent().signum() >= 0} ? 'positive' : 'negative'"
+							th:text="|${s.result().periodPercent()}%|">8.40%</dd>
+						<dt></dt>
+						<dd class="est-note">成立不滿 1 年，不換算成年化，也不帶入下面；請自己填年化報酬率</dd>
+					</th:block>
+					<th:block th:if="${s.note() != null}">
+						<dt></dt>
+						<dd class="est-note" th:text="${s.note()}">2011 年以前上市；官方資料最早只到 2011 年，所以從 2011-01-03 起算</dd>
+					</th:block>
+				</dl>
+			</th:block>
+		</section>
+
+		<!-- 推估 -->
+		<div class="two-column">
+			<section class="panel" aria-label="推估條件">
+				<h2>推估</h2>
+				<div class="est-form-grid">
+					<div>
+						<label for="ratePercent">年化報酬率（%）</label>
+						<input id="ratePercent" type="number" name="ratePercent" step="0.01" min="-99.99" max="100"
+							th:value="${f.ratePercent()}" th:classappend="${#fields.hasErrors('ratePercent')} ? 'field-invalid'">
+						<p class="field-error" th:if="${#fields.hasErrors('ratePercent')}" th:errors="*{ratePercent}">錯誤訊息</p>
+						<p class="hint" th:if="${v.suggestedRate() != null}" th:text="|已帶入 ${s.code()} 從 ${s.start()} 起的值，可以自己改|">已帶入 0050 成立以來的值，可以自己改</p>
+						<p class="hint" th:if="${v.suggestedRate() == null}">自己填，例如 8</p>
+					</div>
+					<div>
+						<label for="years">持有年數</label>
+						<input id="years" type="number" name="years" min="1" max="50" th:value="${f.years()}"
+							th:classappend="${#fields.hasErrors('years')} ? 'field-invalid'">
+						<p class="field-error" th:if="${#fields.hasErrors('years')}" th:errors="*{years}">錯誤訊息</p>
+					</div>
+					<div>
+						<label for="lump">單筆投入（元）</label>
+						<input id="lump" type="number" name="lump" min="0" step="1" th:value="${f.lump()}"
+							th:classappend="${#fields.hasErrors('lump')} ? 'field-invalid'">
+						<p class="field-error" th:if="${#fields.hasErrors('lump')}" th:errors="*{lump}">錯誤訊息</p>
+					</div>
+					<div>
+						<label for="monthly">每月定期定額（元，選填）</label>
+						<input id="monthly" type="number" name="monthly" min="0" step="1" th:value="${f.monthly()}"
+							th:classappend="${#fields.hasErrors('monthly')} ? 'field-invalid'">
+						<p class="field-error" th:if="${#fields.hasErrors('monthly')}" th:errors="*{monthly}">錯誤訊息</p>
+						<p class="hint">每月月初投入</p>
+					</div>
+				</div>
+				<p class="field-error" th:if="${#fields.hasErrors('amountGiven')}" th:errors="*{amountGiven}">單筆和定期定額至少填一個</p>
+				<div class="form-actions"><button type="submit" name="action" value="project" class="btn btn-primary">推估</button></div>
+			</section>
+
+			<section class="panel" aria-label="推估結果" th:with="p=${v.projection()}">
+				<h2 th:text="${p != null} ? |${f.years()} 年後| : '推估結果'">20 年後</h2>
+				<p class="muted" th:if="${p == null}">填好年化報酬率和金額，按「推估」。</p>
+				<dl class="est-facts est-result" th:if="${p != null}">
+					<dt>投入本金</dt><dd th:text="${@money.plain(p.invested())}">100,000</dd>
+					<dt>推估資產</dt><dd class="big" th:text="${@money.plain(p.value())}">672,750</dd>
+					<dt>推估獲利</dt>
+					<dd th:classappend="${p.gain().signum() >= 0} ? 'positive' : 'negative'" th:text="${@money.signed(p.gain())}">+572,750</dd>
+					<dt>總報酬率</dt><dd th:text="|${p.totalReturnPercent()}%|">572.75%</dd>
+				</dl>
+			</section>
+		</div>
+
+		</form>
+
+		<div class="disclaimer">
+			<strong>過去績效不代表未來。</strong>以上只用歷史報酬推估，不含手續費、稅與二代健保。
+			<th:block th:if="${s != null and s.tpex()}"><br>櫃買中心的面額變更與 ETF 反分割歷史資料沒有納入。</th:block>
+		</div>
+
+	</main>
+</div>
+</body>
+</html>

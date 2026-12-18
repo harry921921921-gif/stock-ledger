@@ -562,3 +562,18 @@ h3.sub { font-size: 13px; font-weight: 400; margin: 0 0 10px; }
 .row-actions { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
 .row-actions form { display: inline-flex; margin: 0; }
 @media (pointer: coarse) { .icon-btn { width: 44px; height: 44px; } }
+
+/* 試算 · 報酬計算機（spec 5.7，DR-102）：只用 CSS 變數，手帳・薄荷主題（DR-076）會跟著換色 */
+.est-picker { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; }
+.est-picker > div { min-width: 160px; }
+.est-picker-field { flex: 1; max-width: 360px; }
+.est-picker label { margin-top: 0; }
+.est-notice { margin-top: 14px; }
+.est-facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; font-size: 13px; margin: 12px 0 0; }
+.est-facts dt { color: var(--muted); }
+.est-facts dd { margin: 0; font-family: var(--mono); }
+.est-facts dd.est-note { font-family: var(--sans); color: var(--muted); }
+.est-result { font-size: 15px; gap: 8px 16px; }
+.est-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 0 12px; }
+.disclaimer { border: 1px solid var(--warn); background: var(--warn-bg); color: var(--warn); padding: 10px 14px; font-size: 13px; margin: 16px 0; }
+.disclaimer strong { font-size: 14px; }
