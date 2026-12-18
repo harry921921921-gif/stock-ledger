@@ -11,6 +11,7 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.YearMonth;
 import java.util.List;
 
 import org.junit.jupiter.api.AfterEach;
@@ -39,7 +40,12 @@ import com.sideproject.stockledger.entity.RepaymentMethod;
 import com.sideproject.stockledger.entity.Role;
 import com.sideproject.stockledger.repository.AppUserRepository;
 import com.sideproject.stockledger.security.AppUserDetailsService;
+import com.sideproject.stockledger.dto.RecurringItemForm;
+import com.sideproject.stockledger.entity.AmountMode;
+import com.sideproject.stockledger.entity.RecurringCycle;
+import com.sideproject.stockledger.entity.RecurringDirection;
 import com.sideproject.stockledger.service.CashAccountService;
+import com.sideproject.stockledger.service.RecurringItemService;
 import com.sideproject.stockledger.service.LoanService;
 
 /** 現金流頁（現金流設計文件第 7 節）與總覽的「最緊月份」小卡。 */
@@ -57,6 +63,9 @@ class CashFlowControllerTest {
 
 	@Autowired
 	private CashAccountService accounts;
+
+	@Autowired
+	private RecurringItemService recurring;
 
 	@Autowired
 	private AppUserRepository users;
@@ -155,6 +164,26 @@ class CashFlowControllerTest {
 		Long amy = users.findByUsername("cfc-amy").orElseThrow().getId();
 		jdbc.update("UPDATE app_user SET onboarding_step = 'DONE' WHERE id = ?", amy);
 
+		mvc.perform(get("/").with(user(details("cfc-amy"))))
+			.andExpect(status().isOk())
+			.andExpect(content().string(not(containsString("未來 12 個月最緊"))));
+	}
+
+	/** 每個月都夠：頁面寫「每個月都夠」，總覽不放最緊月份小卡（使用者 2026-12-17）。 */
+	@Test
+	void allMonthsEnoughNotFlagged() throws Exception {
+		Long amy = users.findByUsername("cfc-amy").orElseThrow().getId();
+		jdbc.update("UPDATE app_user SET onboarding_step = 'DONE' WHERE id = ?", amy);
+		login("cfc-amy");
+		Long bank = accounts.create(new CashAccountForm("土銀帳戶", CashAccountType.BANK_DEMAND, "土地銀行")).getId();
+		recurring.create(new RecurringItemForm("薪水", RecurringDirection.INCOME, AmountMode.FIXED,
+				new BigDecimal("62000"), RecurringCycle.MONTHLY, null, 28, bank, YearMonth.from(today), null));
+		SecurityContextHolder.clearContext();
+
+		mvc.perform(get("/cashflow").with(user(details("cfc-amy"))))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString("每個月都夠")))
+			.andExpect(content().string(not(containsString("不夠<"))));
 		mvc.perform(get("/").with(user(details("cfc-amy"))))
 			.andExpect(status().isOk())
 			.andExpect(content().string(not(containsString("未來 12 個月最緊"))));

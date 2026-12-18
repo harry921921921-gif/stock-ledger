@@ -44,12 +44,11 @@ public class CashFlowService {
 				r.coveragePercent().orElse(null), r.tightest(), YearMonth.from(today));
 	}
 
-	/** 總覽小卡：未來 12 個月結餘最少的月份；每個月都是 0（沒有任何進出）時為 empty。 */
+	/** 總覽小卡：未來 12 個月結餘最少、而且不夠（小於 0）的月份；每個月都夠時為 empty（使用者 2026-12-17）。 */
 	@Transactional(readOnly = true)
 	public Optional<CashFlowCalculator.Month> tightestMonth() {
 		CashFlowCalculator.Result r = result(today());
-		boolean allZero = r.months().stream().allMatch(m -> m.balance().signum() == 0);
-		return allZero ? Optional.empty() : Optional.of(r.tightest());
+		return r.tightest().shortfall() ? Optional.of(r.tightest()) : Optional.empty();
 	}
 
 	private CashFlowCalculator.Result result(LocalDate from) {

@@ -36,6 +36,11 @@ public final class CashFlowCalculator {
 		public boolean shortfall() {
 			return balance.signum() < 0;
 		}
+
+		/** 這個月的配息有預估的部分；頁面用它把配息那一格加虛線框。 */
+		public boolean dividendEstimated() {
+			return lines.stream().anyMatch(l -> l.category() == Category.DIVIDEND && l.estimate());
+		}
 	}
 
 	public record Result(List<Month> months, Month total, BigDecimal dividendTotal, BigDecimal interestTotal,

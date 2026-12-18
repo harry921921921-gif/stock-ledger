@@ -22,9 +22,14 @@
 		<section class="stat-grid" aria-label="關鍵數字">
 			<div class="stat-card">
 				<span class="stat-label">最緊的月份</span>
-				<span class="stat-value" th:text="${v.tightest().month()}">2027-07</span>
-				<span class="stat-note" th:classappend="${v.tightest().shortfall()} ? 'cash-short'"
-						th:text="|結餘 ${@money.plain(v.tightest().balance())}|">結餘 -100,000</span>
+				<th:block th:if="${v.tightest().shortfall()}">
+					<span class="stat-value" th:text="${v.tightest().month()}">2027-07</span>
+					<span class="stat-note cash-short" th:text="|結餘 ${@money.plain(v.tightest().balance())} 不夠|">結餘 -100,000 不夠</span>
+				</th:block>
+				<th:block th:unless="${v.tightest().shortfall()}">
+					<span class="stat-value">每個月都夠</span>
+					<span class="stat-note" th:text="|結餘最少：${v.tightest().month()}，${@money.plain(v.tightest().balance())}|">結餘最少：2027-02，0</span>
+				</th:block>
 			</div>
 			<div class="stat-card">
 				<span class="stat-label">一年配息 ／ 借款利息</span>
@@ -54,7 +59,9 @@
 							<span th:text="${m.month()}">2026-12</span>
 							<small class="muted" th:if="${m.month() == v.currentMonth()}">今天以後</small>
 						</td>
-						<td class="num mono" th:classappend="${m.dividend().signum() == 0} ? 'muted'" th:text="${@money.plain(m.dividend())}">0</td>
+						<td class="num mono" th:classappend="${m.dividend().signum() == 0} ? 'muted'">
+							<span th:classappend="${m.dividendEstimated()} ? 'amount-tag amount-estimate'" th:text="${@money.plain(m.dividend())}">0</span>
+						</td>
 						<td class="num mono" th:classappend="${m.income().signum() == 0} ? 'muted'" th:text="${@money.plain(m.income())}">0</td>
 						<td class="num mono" th:classappend="${m.loan().signum() == 0} ? 'muted'" th:text="${@money.plain(m.loan())}">0</td>
 						<td class="num mono" th:classappend="${m.expense().signum() == 0} ? 'muted'" th:text="${@money.plain(m.expense())}">0</td>

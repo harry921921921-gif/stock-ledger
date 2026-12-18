@@ -34,9 +34,8 @@
 			<span th:if="${d.amountAtDue() != null}" th:text="|，要還約 ${@money.plain(d.amountAtDue())} 元|">，要還約 104,000 元</span> ·
 			<a th:href="@{/funding}">看資金來源</a>
 		</p>
-		<p class="alert" th:if="${tightest != null}"
-				th:classappend="${tightest.shortfall()} ? 'alert-warning' : 'alert-info'">
-			<span th:text="|未來 12 個月最緊：${tightest.month()}，結餘 ${@money.plain(tightest.balance())}|">未來 12 個月最緊：2027-07，結餘 -100,000</span> ·
+		<p class="alert alert-warning" th:if="${tightest != null}">
+			<span th:text="|未來 12 個月最緊：${tightest.month()}，結餘 ${@money.plain(tightest.balance())} 不夠|">未來 12 個月最緊：2027-07，結餘 -100,000 不夠</span> ·
 			<a th:href="@{/cashflow}">看現金流</a>
 		</p>
 		<p class="alert" th:if="${a != null}"
