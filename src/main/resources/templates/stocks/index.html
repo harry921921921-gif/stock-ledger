@@ -49,7 +49,8 @@
 				<span class="stat-label">帳面損益</span>
 				<span class="stat-value" th:classappend="${v.unrealized().signum() < 0} ? 'negative' : 'positive'"
 						th:text="${@money.signed(v.unrealized())}">+8,730</span>
-				<span class="stat-note" th:text="${v.returnPercent() != null} ? |報酬率 ${v.returnPercent()}%| : '報酬率 —'">報酬率 17.45%</span>
+				<span class="stat-note"><span th:text="${v.returnPercent() != null} ? |報酬率 ${v.returnPercent()}%| : '報酬率 —'">報酬率 17.45%</span>
+					· <span th:replace="~{fragments/annualized :: text(${v.annualized()})}">年化 18.52%</span></span>
 			</div>
 			<div class="stat-card">
 				<span class="stat-label">累計已領配息</span>
@@ -110,6 +111,7 @@
 							<span th:classappend="${h.unrealized() != null and h.unrealized().signum() < 0} ? 'negative' : ''"
 									th:text="${h.unrealized() != null} ? ${@money.signed(h.unrealized())} : '—'">+8,730</span>
 							<span class="cell-sub" th:text="${h.returnPercent() != null} ? |報酬率 ${h.returnPercent()}%| : '報酬率 —'">報酬率 17.45%</span>
+							<span class="cell-sub"><span th:replace="~{fragments/annualized :: text(${h.annualized()})}">年化 18.52%</span></span>
 						</td>
 						<td class="num">
 							<span th:text="${@money.plain(h.dividends())}">0</span>

@@ -305,6 +305,28 @@ class StockControllerTest {
 			.andExpect(content().string(not(containsString("<td colspan=\"10\">"))));
 	}
 
+	/** 年化報酬率（DR-100）：今天才買顯示「未滿一年」；改成兩年前的期初持股就有數字，滑鼠停留提示期初起算日。 */
+	@Test
+	@WithUserDetails(value = "sc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void annualizedReturnShown() throws Exception {
+		Long id = buy();
+		Long stockId = jdbc.queryForObject("SELECT id FROM stock WHERE code = '0056'", Long.class);
+		jdbc.update("INSERT INTO stock_price (stock_id, trade_date, close_price) VALUES (?, ?, 60)", stockId, today);
+
+		mvc.perform(get("/stocks"))
+			.andExpect(content().string(containsString("年化：未滿一年")));
+
+		jdbc.update("UPDATE trade SET type = 'OPENING', trade_date = ?, account_id = NULL, price = NULL, fee = NULL WHERE id = ?",
+				today.minusDays(730), id);
+		mvc.perform(get("/stocks"))
+			.andExpect(content().string(not(containsString("年化：未滿一年"))))
+			.andExpect(content().string(containsString("title=\"期初持股從 " + today.minusDays(730) + " 起算\"")));
+		// 總覽：引導完成後才會顯示（新帳號預設先走第一次使用引導）
+		jdbc.update("UPDATE app_user SET onboarding_step = 'DONE' WHERE username = 'sc-amy'");
+		mvc.perform(get("/"))
+			.andExpect(content().string(containsString("title=\"期初持股從 " + today.minusDays(730) + " 起算\"")));
+	}
+
 	/** 持股表格合併欄位（使用者 2026-12-18 選 A）：成本放收盤價下面、報酬率放帳面損益下面、含息報酬率放累計配息下面，11 欄變 8 欄。 */
 	@Test
 	@WithUserDetails(value = "sc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)

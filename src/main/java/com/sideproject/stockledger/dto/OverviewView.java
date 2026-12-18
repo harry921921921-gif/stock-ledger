@@ -13,6 +13,7 @@ import com.sideproject.stockledger.calculator.MonthlyNetWorthChange;
  * @param month              淨資產變動顯示的月份
  * @param previousMonth      上一個月（切換用）
  * @param nextMonth          下一個月；已經是本月時為 null
+ * @param stockAnnualized    股票整體的年化報酬率 XIRR（DR-100）
  * @param stockReturnPercent 股票報酬率（%）；沒有持股或股價時為 null。v1 沒有融資，自備款報酬率等於它（spec 5.4）
  * @param loanNetGain        所有借款的借款淨賺合計；沒有借款時為 null
  * @param weightedRatePercent 加權平均利率（%）；沒有未還清的借款時為 null
@@ -31,7 +32,7 @@ import com.sideproject.stockledger.calculator.MonthlyNetWorthChange;
 public record OverviewView(BigDecimal netWorth, BigDecimal totalAssets, BigDecimal stockValue, BigDecimal cash,
 		BigDecimal totalDebt, BigDecimal weightedRatePercent, BigDecimal leveragePercent, YearMonth month,
 		YearMonth previousMonth, YearMonth nextMonth, MonthlyNetWorthChange monthChange,
-		BigDecimal stockReturnPercent, BigDecimal loanNetGain, AccountMaintenance account, NextPayment nextPayment,
+		BigDecimal stockReturnPercent, AnnualizedReturn stockAnnualized, BigDecimal loanNetGain, AccountMaintenance account, NextPayment nextPayment,
 		List<Slice> assetRing, List<Slice> fundingRing, List<Slice> holdingRing, List<ChangeItem> changeItems,
 		List<UnfilledPeriod> reminders, List<FlowRow> flows, List<HoldingRow> holdings, LocalDate priceDate,
 		List<DueReminder> dueReminders, List<PageNotice> notices) {

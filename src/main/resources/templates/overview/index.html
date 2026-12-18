@@ -71,6 +71,7 @@
 						th:classappend="${v.stockReturnPercent().signum() < 0} ? 'negative' : 'positive'"
 						th:text="|${v.stockReturnPercent()}%|">−8.86%</span>
 				<span class="stat-value" th:if="${v.stockReturnPercent() == null}">—</span>
+				<span class="stat-note"><span th:replace="~{fragments/annualized :: text(${v.stockAnnualized()})}">年化 18.52%</span></span>
 			</div>
 			<div class="stat-card">
 				<span class="stat-label">借款投資淨賺</span>

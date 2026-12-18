@@ -36,6 +36,8 @@ import com.sideproject.stockledger.calculator.PortfolioCalculator;
 import com.sideproject.stockledger.calculator.Position;
 import com.sideproject.stockledger.calculator.RealizedSale;
 import com.sideproject.stockledger.calculator.StockMetricsCalculator;
+import com.sideproject.stockledger.calculator.DividendIncome;
+import com.sideproject.stockledger.calculator.XirrCalculator;
 import com.sideproject.stockledger.calculator.NetWorthTrendCalculator;
 import com.sideproject.stockledger.calculator.TradeEvent;
 import com.sideproject.stockledger.dto.ActualCell;
@@ -46,6 +48,7 @@ import com.sideproject.stockledger.dto.DividendOutlook;
 import com.sideproject.stockledger.dto.DividendRecordRow;
 import com.sideproject.stockledger.dto.DividendSuggestion;
 import com.sideproject.stockledger.dto.HoldingRow;
+import com.sideproject.stockledger.dto.AnnualizedReturn;
 import com.sideproject.stockledger.dto.LoanPurchaseLine;
 import com.sideproject.stockledger.dto.SaleRow;
 import com.sideproject.stockledger.dto.StocksView;
@@ -431,6 +434,14 @@ public class TradeService {
 
 		Map<Long, Long> pledgedByStock = pledgeStatus.pledgedSharesByStock();
 		List<TradeEvent> events = activeTradeEvents(userId);
+		// 年化報酬率 XIRR 用的現金流（DR-100）：每一檔的交易與配息入帳
+		Map<Long, List<TradeEvent>> eventsByStock = events.stream().collect(Collectors.groupingBy(TradeEvent::stockId));
+		Map<Long, List<DividendIncome>> incomeByStock = movements
+			.findByUserIdAndTypeAndVoidedFalse(userId, CashMovementType.DIVIDEND)
+			.stream()
+			.filter(m -> m.getStockId() != null)
+			.map(m -> new DividendIncome(m.getMovementDate(), m.getStockId(), m.getAmount()))
+			.collect(Collectors.groupingBy(DividendIncome::stockId));
 		List<HoldingRow> holdings = new ArrayList<>();
 		BigDecimal marketValue = BigDecimal.ZERO;
 		BigDecimal pricedCost = BigDecimal.ZERO;
@@ -465,7 +476,10 @@ public class TradeService {
 							: StockMetricsCalculator.totalReturnPercent(mv, pos.dividends(), pos.cost()).orElse(null),
 					whole(pos.dividends()), annual, times, sourcesLabel(pos, loanNames),
 					pledgedByStock.getOrDefault(pos.stockId(), 0L),
-					stock.getMarket() == StockMarket.TPEX ? StockMarket.TPEX.label() : null, outlook));
+					stock.getMarket() == StockMarket.TPEX ? StockMarket.TPEX.label() : null, outlook,
+					mv == null ? AnnualizedReturn.UNAVAILABLE
+							: annualized(eventsByStock.getOrDefault(pos.stockId(), List.of()),
+									incomeByStock.getOrDefault(pos.stockId(), List.of()), mv, today)));
 		}
 		holdings.sort(Comparator.comparing((HoldingRow h) -> h.marketValue() == null ? h.cost() : h.marketValue())
 			.reversed());
@@ -474,7 +488,49 @@ public class TradeService {
 				StockMetricsCalculator.returnPercent(marketValue, pricedCost).orElse(null), whole(dividendTotal),
 				annualTotal, prices.findLatestTradeDate().orElse(null), stocks.count() == 0, holdings,
 				recentSales(all, portfolio, stockById), tradeRows(userId, all, stockById),
-				suggestions(userId, portfolio, today), currentUser.isAdmin(), noticeService.stockNotices());
+				suggestions(userId, portfolio, today), currentUser.isAdmin(), noticeService.stockNotices(),
+				totalAnnualized(portfolio, eventsByStock, incomeByStock, latest, today));
+	}
+
+	/** 一檔股票的年化報酬率（DR-100）。 */
+	private static AnnualizedReturn annualized(List<TradeEvent> events, List<DividendIncome> income,
+			BigDecimal marketValue, LocalDate today) {
+		XirrCalculator.Result r = XirrCalculator
+			.compute(XirrCalculator.investmentFlows(events, income, marketValue, today), today);
+		return new AnnualizedReturn(r.status(), r.percent(), openingSince(events));
+	}
+
+	/**
+	 * 股票整體的年化報酬率（DR-100）：所有股票（含已賣光的）的現金流合起來；
+	 * 目前持有但沒有股價的那一檔整檔不算（和報酬率只算有股價的成本同一個做法）。
+	 */
+	private static AnnualizedReturn totalAnnualized(Portfolio portfolio, Map<Long, List<TradeEvent>> eventsByStock,
+			Map<Long, List<DividendIncome>> incomeByStock, Map<Long, BigDecimal> latest, LocalDate today) {
+		List<XirrCalculator.Flow> flows = new ArrayList<>();
+		List<TradeEvent> included = new ArrayList<>();
+		for (Map.Entry<Long, List<TradeEvent>> e : eventsByStock.entrySet()) {
+			Position pos = portfolio.positions().get(e.getKey());
+			long shares = pos == null ? 0 : pos.shares();
+			BigDecimal price = latest.get(e.getKey());
+			if (shares > 0 && price == null) {
+				continue;
+			}
+			BigDecimal mv = shares > 0 ? StockMetricsCalculator.marketValue(shares, price) : BigDecimal.ZERO;
+			flows.addAll(XirrCalculator.investmentFlows(e.getValue(), incomeByStock.getOrDefault(e.getKey(), List.of()),
+					mv, today));
+			included.addAll(e.getValue());
+		}
+		XirrCalculator.Result r = XirrCalculator.compute(flows, today);
+		return new AnnualizedReturn(r.status(), r.percent(), openingSince(included));
+	}
+
+	/** 最早的期初持股日；沒有期初持股為 null。 */
+	private static LocalDate openingSince(List<TradeEvent> events) {
+		return events.stream()
+			.filter(e -> e.type() == TradeType.OPENING)
+			.map(TradeEvent::date)
+			.min(Comparator.naturalOrder())
+			.orElse(null);
 	}
 
 	public LocalDate today() {

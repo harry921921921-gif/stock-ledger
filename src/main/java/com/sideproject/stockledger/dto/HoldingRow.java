@@ -18,9 +18,10 @@ import java.math.BigDecimal;
  * @param pledgedShares      質押中的擔保股數（還在質押中的借款合計；沒有為 0）
  * @param marketTag     上櫃股票是「上櫃」，上市是 null（只標上櫃，DR-049）
  * @param outlook       預估年配息的展開列（DR-093）
+ * @param annualized    年化報酬率 XIRR（DR-100）
  */
 public record HoldingRow(Long stockId, String code, String name, long shares, BigDecimal averageCost,
 		BigDecimal cost, BigDecimal price, BigDecimal marketValue, BigDecimal unrealized, BigDecimal returnPercent,
 		BigDecimal totalReturnPercent, BigDecimal dividends, BigDecimal annualDividend, Integer dividendsPerYear,
-		String sources, long pledgedShares, String marketTag, DividendOutlook outlook) {
+		String sources, long pledgedShares, String marketTag, DividendOutlook outlook, AnnualizedReturn annualized) {
 }

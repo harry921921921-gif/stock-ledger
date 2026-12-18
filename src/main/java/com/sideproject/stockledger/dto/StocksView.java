@@ -16,9 +16,11 @@ import java.util.List;
  * @param priceDate      股價更新至；還沒抓過為 null
  * @param stockListEmpty 股票清單還沒更新（第一次啟動沒網路）
  * @param admin          目前登入者是管理者（可以設定年配息次數）
+ * @param annualized     股票整體的年化報酬率 XIRR，含已賣光的股票（DR-100）
  */
 public record StocksView(BigDecimal marketValue, BigDecimal cost, BigDecimal unrealized, BigDecimal returnPercent,
 		BigDecimal dividends, BigDecimal annualDividend, LocalDate priceDate, boolean stockListEmpty,
 		List<HoldingRow> holdings, List<SaleRow> recentSales, List<TradeRow> trades,
-		List<DividendSuggestion> dividendSuggestions, boolean admin, List<PageNotice> notices) {
+		List<DividendSuggestion> dividendSuggestions, boolean admin, List<PageNotice> notices,
+		AnnualizedReturn annualized) {
 }

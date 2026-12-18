@@ -23,6 +23,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 
 import com.sideproject.stockledger.TestcontainersConfig;
+import com.sideproject.stockledger.calculator.XirrCalculator;
 import com.sideproject.stockledger.dto.AllocationLine;
 import com.sideproject.stockledger.dto.CashAccountForm;
 import com.sideproject.stockledger.dto.DividendForm;
@@ -381,6 +382,31 @@ class TradeServiceTest {
 		assertThat(h.annualDividend()).isEqualByComparingTo("6880");
 		assertThat(v.marketValue()).isEqualByComparingTo("58750");
 		assertThat(v.priceDate()).isEqualTo(today.minusDays(1));
+		// 三天前才買：不年化（DR-100）
+		assertThat(h.annualized().status()).isEqualTo(XirrCalculator.Status.UNDER_ONE_YEAR);
+		assertThat(v.annualized().status()).isEqualTo(XirrCalculator.Status.UNDER_ONE_YEAR);
+	}
+
+	/**
+	 * 年化報酬率 XIRR（DR-100）：兩年前期初 50,000、三天前買進 58,770（含手續費 20），今天市值 120,000
+	 * → −50,000、−58,770（727 天後）、+120,000（730 天後）解出 10.62%；有期初持股要標起算日。
+	 */
+	@Test
+	void annualizedReturn() {
+		service.create(new TradeForm(TradeType.OPENING, today.minusDays(730), "0056", null, 1000L,
+				new BigDecimal("50"), null, null, null, List.of()));
+		service.create(buy(today.minusDays(3), 1000, "58.75", "20", List.of()));
+		jdbc.update("INSERT INTO stock_price (stock_id, trade_date, close_price) VALUES (?, ?, 60)", etf,
+				today.minusDays(1));
+
+		StocksView v = service.view();
+
+		var h = v.holdings().get(0);
+		assertThat(h.annualized().status()).isEqualTo(XirrCalculator.Status.OK);
+		assertThat(h.annualized().percent()).isEqualByComparingTo("10.62");
+		assertThat(h.annualized().openingSince()).isEqualTo(today.minusDays(730));
+		assertThat(v.annualized().percent()).isEqualByComparingTo("10.62");
+		assertThat(v.annualized().openingSince()).isEqualTo(today.minusDays(730));
 	}
 
 	@Test

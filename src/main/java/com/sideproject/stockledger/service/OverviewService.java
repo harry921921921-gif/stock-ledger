@@ -87,7 +87,7 @@ public class OverviewService {
 				assets.stockValue(), assets.cash(), debt, funding.weightedRatePercent(),
 				NetWorthCalculator.leveragePercent(debt, assets.totalAssets()).orElse(null), month,
 				month.isAfter(EARLIEST) ? month.minusMonths(1) : null, month.equals(current) ? null : month.plusMonths(1),
-				change, stocks.returnPercent(), loanNetGain, funding.account(), nextPayment(funding.loans()),
+				change, stocks.returnPercent(), stocks.annualized(), loanNetGain, funding.account(), nextPayment(funding.loans()),
 				assetRing(assets.stockValue(), assets.cash()), fundingRing(funding.loans(), netWorth),
 				holdingRing(stocks.holdings()), changeItems(change),
 				assets.reminders(), flows(month), stocks.holdings(), stocks.priceDate(),
