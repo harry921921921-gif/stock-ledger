@@ -13,13 +13,13 @@ import java.util.List;
  * 年化報酬率 XIRR（DR-100，設計文件 2026-12-18-xirr-design）。純 Java、不依賴 Spring。
  *
  * <p>找 r 使 Σ aᵢ ÷ (1 + r)^(dᵢ ÷ 365) ＝ 0，dᵢ 是第 i 筆距第一筆的天數（和 Excel XIRR 一樣用 365）。
- * 規定不用 double，所以小數次方用 (1 + r)^t ＝ exp(t × ln(1 + r))，ln 與 exp 用 BigDecimal 級數自己算；
+ * 規定不用 double，所以小數次方用 (1 + r)^t ＝ exp(t × ln(1 + r))，ln 與 exp 用 BigDecimalMath（DR-101 搬出來共用）；
  * 用二分法在 −99.99%～1000% 找根（每一步一定縮小一半，不會像牛頓法那樣發散）。
  */
 public final class XirrCalculator {
 
 	/** 中間值的精度：34 位有效數字（IEEE decimal128），HALF_UP。 */
-	private static final MathContext MC = new MathContext(34, RoundingMode.HALF_UP);
+	private static final MathContext MC = BigDecimalMath.MC;
 
 	private static final BigDecimal YEAR_DAYS = BigDecimal.valueOf(365);
 
@@ -30,14 +30,7 @@ public final class XirrCalculator {
 	/** 二分法停止的區間寬度；結果只取到小數 4 位（百分比 2 位），夠用。 */
 	private static final BigDecimal TOLERANCE = new BigDecimal("1E-12");
 
-	/** 級數加到某一項小於這個值就停。 */
-	private static final BigDecimal EPSILON = new BigDecimal("1E-40");
-
 	private static final BigDecimal TWO = BigDecimal.valueOf(2);
-
-	private static final BigDecimal HALF = new BigDecimal("0.5");
-
-	private static final BigDecimal LN2 = lnNear1(TWO);
 
 	private XirrCalculator() {
 	}
@@ -143,68 +136,10 @@ public final class XirrCalculator {
 
 	/** Σ aᵢ × exp(−tᵢ × ln(1 + r))。 */
 	private static BigDecimal npv(List<BigDecimal> amounts, List<BigDecimal> years, BigDecimal rate) {
-		BigDecimal logGrowth = ln(BigDecimal.ONE.add(rate));
+		BigDecimal logGrowth = BigDecimalMath.ln(BigDecimal.ONE.add(rate));
 		BigDecimal sum = BigDecimal.ZERO;
 		for (int i = 0; i < amounts.size(); i++) {
-			sum = sum.add(amounts.get(i).multiply(exp(years.get(i).multiply(logGrowth, MC).negate()), MC), MC);
-		}
-		return sum;
-	}
-
-	/** 自然對數（x > 0）：先乘除 2 把 x 拉到 0.5～2 之間，再用 atanh 級數。 */
-	static BigDecimal ln(BigDecimal x) {
-		if (x.signum() <= 0) {
-			throw new IllegalArgumentException("ln 只接受正數");
-		}
-		int k = 0;
-		BigDecimal m = x;
-		while (m.compareTo(TWO) > 0) {
-			m = m.divide(TWO, MC);
-			k++;
-		}
-		while (m.compareTo(HALF) < 0) {
-			m = m.multiply(TWO, MC);
-			k--;
-		}
-		return lnNear1(m).add(LN2.multiply(BigDecimal.valueOf(k), MC), MC);
-	}
-
-	/** ln(m) ＝ 2 × Σ z^(2n+1) ÷ (2n+1)，z ＝ (m − 1) ÷ (m + 1)；m 在 0.5～2 之間收斂很快。 */
-	private static BigDecimal lnNear1(BigDecimal m) {
-		BigDecimal z = m.subtract(BigDecimal.ONE).divide(m.add(BigDecimal.ONE), MC);
-		BigDecimal z2 = z.multiply(z, MC);
-		BigDecimal power = z;
-		BigDecimal sum = BigDecimal.ZERO;
-		for (int n = 1;; n += 2) {
-			BigDecimal term = power.divide(BigDecimal.valueOf(n), MC);
-			sum = sum.add(term, MC);
-			if (term.abs().compareTo(EPSILON) < 0) {
-				break;
-			}
-			power = power.multiply(z2, MC);
-		}
-		return sum.multiply(TWO, MC);
-	}
-
-	/** e^y：先把 y 折半到絕對值 ≤ 0.5，泰勒級數算完再平方回來。 */
-	static BigDecimal exp(BigDecimal y) {
-		int halvings = 0;
-		BigDecimal v = y;
-		while (v.abs().compareTo(HALF) > 0) {
-			v = v.divide(TWO, MC);
-			halvings++;
-		}
-		BigDecimal sum = BigDecimal.ONE;
-		BigDecimal term = BigDecimal.ONE;
-		for (int n = 1;; n++) {
-			term = term.multiply(v, MC).divide(BigDecimal.valueOf(n), MC);
-			sum = sum.add(term, MC);
-			if (term.abs().compareTo(EPSILON) < 0) {
-				break;
-			}
-		}
-		for (int i = 0; i < halvings; i++) {
-			sum = sum.multiply(sum, MC);
+			sum = sum.add(amounts.get(i).multiply(BigDecimalMath.exp(years.get(i).multiply(logGrowth, MC).negate()), MC), MC);
 		}
 		return sum;
 	}
