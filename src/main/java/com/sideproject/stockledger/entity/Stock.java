@@ -1,6 +1,7 @@
 package com.sideproject.stockledger.entity;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 import jakarta.persistence.Column;
@@ -44,6 +45,10 @@ public class Stock {
 	/** 普通股每股面額（DR-097）；null＝還沒從公開資訊觀測站抓到。 */
 	@Column(name = "par_value", precision = 12, scale = 4)
 	private BigDecimal parValue;
+
+	/** 成立後第一個有成交的日子（報酬計算機的起點，DR-101）；NULL＝還沒找過。 */
+	@Column(name = "first_trade_date")
+	private LocalDate firstTradeDate;
 
 	@Column(name = "updated_at", nullable = false)
 	private LocalDateTime updatedAt;
@@ -121,6 +126,15 @@ public class Stock {
 
 	public Integer getDividendsPerYear() {
 		return dividendsPerYear;
+	}
+
+	public LocalDate getFirstTradeDate() {
+		return firstTradeDate;
+	}
+
+	/** 由個股日成交資訊找到後存（共用資料，不改 updatedAt）。 */
+	public void setFirstTradeDate(LocalDate firstTradeDate) {
+		this.firstTradeDate = firstTradeDate;
 	}
 
 	public LocalDateTime getUpdatedAt() {
