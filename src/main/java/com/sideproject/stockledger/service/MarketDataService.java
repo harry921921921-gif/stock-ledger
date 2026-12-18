@@ -18,6 +18,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -80,8 +82,10 @@ public class MarketDataService {
 	/**
 	 * 啟動時只在股票清單還是空的（新安裝）才全部抓一次，不然要等到下一個平日 14:10 才能選股票（DR-070）；
 	 * 已經有股票就在背景補抓關機那幾天漏掉的收盤價（DR-083），不拖慢啟動。測試關掉（app.market.enabled=false）。
+ * 排在其他啟動工作前面：配息、價格調整事件都要先有股票清單。
 	 */
 	@EventListener(ApplicationReadyEvent.class)
+	@Order(Ordered.HIGHEST_PRECEDENCE)
 	public void onStartup() {
 		if (!enabled) {
 			return;

@@ -16,6 +16,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -78,8 +80,12 @@ public class PriceAdjustmentService {
 		this.pause = pause;
 	}
 
-	/** 還沒準備好（新安裝、剛升級或上次沒抓完）：啟動後在背景補，不拖慢啟動。 */
+	/**
+	 * 還沒準備好（新安裝、剛升級或上次沒抓完）：啟動後在背景補，不拖慢啟動。
+	 * 排在 MarketDataService 之後：新安裝時它會先把股票清單抓好（同步），這裡才知道要存哪些代號。
+	 */
 	@EventListener(ApplicationReadyEvent.class)
+	@Order(Ordered.LOWEST_PRECEDENCE)
 	public void onStartup() {
 		if (enabled && !progress().ready()) {
 			Thread.ofVirtual().name("price-adjustment-backfill").start(() -> {
@@ -110,6 +116,11 @@ public class PriceAdjustmentService {
 			LocalDate today = LocalDate.now(clock);
 			Map<String, Stock> byCode = new HashMap<>();
 			stocks.findAll().forEach(s -> byCode.put(s.getCode(), s));
+			if (byCode.isEmpty()) {
+				// 新安裝時清單還沒抓到（或抓失敗）：這時記進度，那些年份就永遠是空的；等清單有了（最晚平日 14:30）再補
+				log.info("股票清單是空的，先不準備價格調整事件");
+				return 0;
+			}
 			int saved = 0;
 			boolean first = true;
 			for (AdjustmentSource source : AdjustmentSource.values()) {

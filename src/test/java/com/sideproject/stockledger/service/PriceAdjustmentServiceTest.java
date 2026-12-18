@@ -120,6 +120,20 @@ class PriceAdjustmentServiceTest {
 		assertThat(eventCount()).isEqualTo(first).isEqualTo(2);
 	}
 
+	/** 新安裝時股票清單還沒抓到（或抓失敗）：不記進度，等清單有了再補，不然那些年份永遠是空的。 */
+	@Test
+	void refresh_emptyStockList_recordsNothing() {
+		jdbc.update("DELETE FROM stock");
+
+		assertThat(service.refresh()).isZero();
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM price_adjustment_fetch", Integer.class)).isZero();
+
+		LocalDateTime now = LocalDateTime.now(clock);
+		stocks.save(Stock.create("0050", "元大台灣50", StockMarket.TWSE, now));
+		service.refresh();
+		assertThat(eventCount()).isEqualTo(1);
+	}
+
 	/** 準備到一半關機：已經抓完的年份不再抓。 */
 	@Test
 	void backfill_resumesMissingYearsOnly() {
