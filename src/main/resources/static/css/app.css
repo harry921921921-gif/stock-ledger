@@ -370,6 +370,8 @@ details summary { cursor: pointer; color: var(--accent); }
 /* ---------- 圖表元件（設計文件 2026-11-26-terminal-style 第 5 節；位置由 Service 算好） ---------- */
 .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .small { font-size: 12px; }
+/* 表格裡放在主要文字下面的第二行（交易紀錄：類型、帳戶、證交稅；DR-099） */
+.cell-sub { display: block; color: var(--muted); font-size: 12px; }
 .text { color: var(--text); }
 .warn { color: var(--warn); }
 .call { color: var(--call); }

@@ -263,32 +263,37 @@
 			<p class="muted" th:if="${#lists.isEmpty(v.trades())}">還沒有交易。</p>
 			<div class="table-scroll" th:unless="${#lists.isEmpty(v.trades())}">
 				<table class="table">
-					<thead><tr><th>日期</th><th>類型</th><th>股票</th><th class="num">股數</th><th class="num">價格</th><th class="num">手續費</th><th class="num">證交稅</th><th class="num">金額</th><th>帳戶</th><th></th></tr></thead>
+					<!--/* 欄位合併（使用者 2026-12-18 選 A，DR-099）：類型放日期下面、帳戶放股票下面、手續費和證交稅併成「費用」，10 欄變 7 欄 */-->
+					<thead><tr><th>日期</th><th>股票</th><th class="num">股數</th><th class="num">價格</th><th class="num">費用</th><th class="num">金額</th><th></th></tr></thead>
 					<tbody>
 					<th:block th:each="t : ${v.trades()}">
 					<tr th:id="|trade-${t.id()}|" th:classappend="${t.voided()} ? 'voided-row' : ''">
-						<td th:text="${t.date()}">2026-10-22</td>
 						<td>
-							<span th:text="${t.typeLabel()}">買進</span>
-							<span class="badge" th:if="${t.auto()}">系統自動</span>
-							<span class="badge" th:if="${t.voided()}">已作廢</span>
-							<span class="badge" th:if="${t.revised()}">已修改</span>
+							<span th:text="${t.date()}">2026-10-22</span>
+							<span class="cell-sub">
+								<span th:text="${t.typeLabel()}">買進</span>
+								<span class="badge" th:if="${t.auto()}">系統自動</span>
+								<span class="badge" th:if="${t.voided()}">已作廢</span>
+								<span class="badge" th:if="${t.revised()}">已修改</span>
+							</span>
 						</td>
-						<td th:text="|${t.code()} ${t.name()}|">0056 元大高股息</td>
+						<td>
+							<span th:text="|${t.code()} ${t.name()}|">0056 元大高股息</span>
+							<span class="cell-sub" th:text="${t.accountName()}">玉山交割戶</span>
+						</td>
 						<td class="num" th:text="${#numbers.formatInteger(t.shares(), 1, 'COMMA')}">1,000</td>
 						<td class="num" th:text="${t.price() != null} ? ${#numbers.formatDecimal(t.price(), 1, 'COMMA', 2, 'POINT')} : '—'">58.75</td>
-						<td class="num" th:text="${t.fee() != null} ? ${@money.plain(t.fee())} : '—'">83</td>
 						<td class="num">
-							<span th:text="${t.tax() != null} ? ${@money.plain(t.tax())} : '—'">—</span>
+							<span th:text="${t.fee() != null} ? |手續費 ${@money.plain(t.fee())}| : '—'">手續費 83</span>
+							<span class="cell-sub" th:if="${t.tax() != null}" th:text="|證交稅 ${@money.plain(t.tax())}|">證交稅 176</span>
 							<!--/* 手續費＋證交稅的狀態（DR-092 第 2 階段），數字由 TradeService 算好 */-->
-							<th:block th:if="${t.actual() != null}">
-								<br><span th:replace="~{fragments/actual-amount :: shortTag(${t.actual()})}">系統算</span>
+							<span class="cell-sub" th:if="${t.actual() != null}">
+								<span th:replace="~{fragments/actual-amount :: shortTag(${t.actual()})}">系統算</span>
 								<span class="muted small mono" th:if="${t.actual().difference() != null}"
 										th:text="|差 ${@money.signed(t.actual().difference())}|">差 −3</span>
-							</th:block>
+							</span>
 						</td>
 						<td class="num" th:text="${@money.plain(t.amount())}">58,833</td>
-						<td th:text="${t.accountName()}">玉山交割戶</td>
 						<td class="actions">
 							<span class="row-actions" th:unless="${t.voided()}" th:with="what=|${t.date()} ${t.code()} ${t.typeLabel()}|">
 								<th:block th:if="${t.actual() != null}"><button th:replace="~{fragments/actual-amount :: toggle(|trade-edit-${t.id()}|, ${what})}"></button></th:block>
@@ -303,7 +308,7 @@
 					</tr>
 					<!--/* 照對帳單改手續費、證交稅（賣出還有實際入帳）：整列展開 */-->
 					<tr class="detail-row" th:if="${t.actual() != null}" th:id="|trade-edit-${t.id()}|" hidden>
-						<td colspan="10">
+						<td colspan="7">
 							<div class="actual-panel">
 								<form method="post" th:action="@{/stocks/trades/{id}/actual(id=${t.id()})}" class="actual-form">
 									<div class="actual-row">

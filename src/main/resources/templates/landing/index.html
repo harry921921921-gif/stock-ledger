@@ -50,7 +50,7 @@
 	</div>
 	<div class="demo" th:if="${demoUsername}">
 		<span><span class="hide-s">展示帳號 </span><b th:text="${demoUsername}">demo</b> ／ <b th:text="${demoPassword}">password</b></span>
-		<button class="icon-btn" type="button" id="copy" th:data-copy="${demoUsername}" aria-label="複製展示帳號"><svg class="ic"><use href="#i-copy"/></svg></button>
+		<button class="icon-btn" type="button" id="copy" th:data-copy="${demoUsername}" aria-label="複製展示帳號" title="複製展示帳號"><svg class="ic"><use href="#i-copy"/></svg></button>
 	</div>
 	<a class="btn btn-ghost" th:href="@{/login}" id="signup-btn" aria-haspopup="dialog" aria-expanded="false">註冊</a>
 	<a class="btn btn-primary" th:href="@{/login}">登入</a>

@@ -289,6 +289,22 @@ class StockControllerTest {
 		assertThat(jdbc.queryForObject("SELECT fee FROM trade WHERE id = ?", Long.class, id)).isEqualTo(fee);
 	}
 
+	/** 交易紀錄表格合併欄位（使用者 2026-12-18 選 A）：手續費＋證交稅併成「費用」、帳戶放股票下面，10 欄變 7 欄，展開列跟著跨 7 欄。 */
+	@Test
+	@WithUserDetails(value = "sc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void tradeTableCompactColumns() throws Exception {
+		buy();
+		Long id = jdbc.queryForObject("SELECT MAX(id) FROM trade WHERE type = 'BUY'", Long.class);
+
+		mvc.perform(get("/stocks"))
+			.andExpect(content().string(containsString("<th class=\"num\">費用</th>")))
+			.andExpect(content().string(not(containsString("<th class=\"num\">證交稅</th>"))))
+			.andExpect(content().string(not(containsString("<th>帳戶</th>"))))
+			.andExpect(content().string(containsString("id=\"trade-edit-" + id + "\" hidden")))
+			.andExpect(content().string(containsString("<td colspan=\"7\">")))
+			.andExpect(content().string(not(containsString("<td colspan=\"10\">"))));
+	}
+
 	/** 持股股數對帳（DR-092 第 4 階段）：一樣、少記（列出漏記的配股）、打錯字；不寫任何東西。 */
 	@Test
 	@WithUserDetails(value = "sc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
