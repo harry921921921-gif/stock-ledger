@@ -156,7 +156,7 @@ public class PriceAdjustmentService {
 		}
 	}
 
-	/** 除權息表一年一年算；完成的年份（抓到 12/31）不算進「還沒準備好」。 */
+	/** 每個來源都抓到最近，而且除權息表每一年都抓完（過去的年份抓到 12/31），才算準備好。 */
 	public AdjustmentProgress progress() {
 		LocalDate today = LocalDate.now(clock);
 		LocalDate recent = today.minusDays(READY_WITHIN_DAYS);
@@ -180,7 +180,8 @@ public class PriceAdjustmentService {
 				}
 			}
 		}
-		return new AdjustmentProgress(ready, running.get(), done, total);
+		// 有一年沒抓完（例如逾時）也還沒準備好：不然那年的配息會漏算，報酬率偏低卻看不出來
+		return new AdjustmentProgress(ready && done == total, running.get(), done, total);
 	}
 
 	/** 一次請求的範圍；year 是記在 price_adjustment_fetch 的那一年。 */

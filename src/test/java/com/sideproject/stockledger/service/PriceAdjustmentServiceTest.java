@@ -180,4 +180,16 @@ class PriceAdjustmentServiceTest {
 		assertThat(after.doneYears()).isEqualTo(total);
 	}
 
+	/** 有一年抓失敗（例如逾時）：還沒準備好，不能從股票帶入，不然那年的配息會漏算（2026-12-18 8080 實際發生）。 */
+	@Test
+	void progress_oneYearMissing_notReady() {
+		service.refresh();
+		jdbc.update("DELETE FROM price_adjustment_fetch WHERE source = ? AND year = ?", AdjustmentSource.TWSE_EX_RIGHT.name(), 2022);
+
+		AdjustmentProgress progress = service.progress();
+
+		assertThat(progress.ready()).isFalse();
+		assertThat(progress.doneYears()).isEqualTo(progress.totalYears() - 1);
+	}
+
 }
