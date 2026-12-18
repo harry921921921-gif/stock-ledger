@@ -508,6 +508,45 @@ public class MarketDataService {
 		return Optional.ofNullable(found);
 	}
 
+	/**
+	 * 某檔股票某個月每天的收盤價（報酬計算機找第一個交易日，DR-102）：一定向官方抓（本機可能只有其中幾天），
+	 * 存進 stock_price（已有的不覆蓋），回傳收盤價大於 0 的日子、日期由小到大；那個月沒有成交回空。
+	 * 抓不到丟 {@link MarketDataUnavailableException}，讓呼叫端顯示「稍後再試」，不當成沒有資料。
+	 */
+	public List<TwseParser.DailyQuote> monthCloses(String stockCode, YearMonth month) {
+		Stock stock = stocks.findByCode(stockCode)
+			.orElseThrow(() -> new IllegalArgumentException("股票清單裡沒有 " + stockCode));
+		Long stockId = stock.getId();
+		List<TwseParser.DailyQuote> quotes;
+		try {
+			quotes = stock.getMarket() == StockMarket.TPEX
+					? TwseParser.parseTpexMonthlyQuotes(stockCode, twse.tpexMonthlyQuotesJson(stockCode, month))
+					: TwseParser.parseMonthlyQuotes(stockCode, twse.monthlyQuotesJson(stockCode, month));
+		}
+		catch (RuntimeException ex) {
+			historyLog(LocalDateTime.now(clock), month.atDay(1), 0, ex);
+			throw new MarketDataUnavailableException("抓不到 " + stockCode + " " + month + " 的收盤價", ex);
+		}
+		List<TwseParser.DailyQuote> valid = quotes.stream()
+			.filter(q -> q.close().signum() > 0)
+			.sorted(java.util.Comparator.comparing(TwseParser.DailyQuote::date))
+			.toList();
+		try {
+			newTransaction.executeWithoutResult(status -> {
+				for (TwseParser.DailyQuote q : valid) {
+					if (prices.findByStockIdAndTradeDate(stockId, q.date()).isEmpty()) {
+						prices.save(StockPrice.of(stockId, q.date(), q.close()));
+					}
+				}
+			});
+		}
+		catch (RuntimeException ex) {
+			// 存不進去（例如和排程同時寫入）：抓到的價格仍然可用
+			log.warn("{} {} 的收盤價存不進去", stockCode, month, ex);
+		}
+		return valid;
+	}
+
 	private void historyLog(LocalDateTime now, LocalDate date, int count, RuntimeException ex) {
 		log.warn("歷史收盤價抓取失敗：{}", date, ex);
 		String reason = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
