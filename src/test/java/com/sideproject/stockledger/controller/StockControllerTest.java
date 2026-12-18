@@ -305,6 +305,21 @@ class StockControllerTest {
 			.andExpect(content().string(not(containsString("<td colspan=\"10\">"))));
 	}
 
+	/** 持股表格合併欄位（使用者 2026-12-18 選 A）：成本放收盤價下面、報酬率放帳面損益下面、含息報酬率放累計配息下面，11 欄變 8 欄。 */
+	@Test
+	@WithUserDetails(value = "sc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void holdingsTableCompactColumns() throws Exception {
+		buy();
+
+		mvc.perform(get("/stocks"))
+			.andExpect(content().string(containsString("<th class=\"num\">收盤價</th><th class=\"num\">市值</th><th class=\"num\">帳面損益</th><th class=\"num\">累計配息</th>")))
+			.andExpect(content().string(not(containsString("<th class=\"num\">平均成本</th>"))))
+			.andExpect(content().string(not(containsString("<th class=\"num\">含息報酬率</th>"))))
+			.andExpect(content().string(containsString("成本 ")))
+			.andExpect(content().string(containsString("含息 ")))
+			.andExpect(content().string(not(containsString("<td colspan=\"11\">"))));
+	}
+
 	/** 持股股數對帳（DR-092 第 4 階段）：一樣、少記（列出漏記的配股）、打錯字；不寫任何東西。 */
 	@Test
 	@WithUserDetails(value = "sc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)

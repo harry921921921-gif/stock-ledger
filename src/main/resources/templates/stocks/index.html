@@ -85,7 +85,8 @@
 			<p class="muted" th:if="${#lists.isEmpty(v.holdings())}">還沒有持股。已經有的股票請用「期初持股」記一筆（股數與含手續費的平均成本）。</p>
 			<div class="table-scroll" th:unless="${#lists.isEmpty(v.holdings())}">
 				<table class="table">
-					<thead><tr><th>股票</th><th class="num">股數</th><th class="num">平均成本</th><th class="num">收盤價</th><th class="num">市值</th><th class="num">帳面損益</th><th class="num">報酬率</th><th class="num">含息報酬率</th><th class="num">累計配息</th><th class="num">預估年配息</th><th>資金來源</th></tr></thead>
+					<!--/* 欄位合併（使用者 2026-12-18 選 A，DR-099）：成本放收盤價下面、報酬率放帳面損益下面、含息報酬率放累計配息下面，11 欄變 8 欄 */-->
+					<thead><tr><th>股票</th><th class="num">股數</th><th class="num">收盤價</th><th class="num">市值</th><th class="num">帳面損益</th><th class="num">累計配息</th><th class="num">預估年配息</th><th>資金來源</th></tr></thead>
 					<tbody>
 					<th:block th:each="h : ${v.holdings()}">
 					<tr>
@@ -100,14 +101,20 @@
 									th:attr="aria-controls=|shares-check-${h.stockId()}|,aria-expanded=${open},aria-label=|${open ? '收合' : '展開'} ${h.code()} 股數對帳|"
 									th:text="${open} ? '收合' : '對帳'">對帳</button>
 						</td>
-						<td class="num" th:text="${#numbers.formatDecimal(h.averageCost(), 1, 'COMMA', 2, 'POINT')}">50.02</td>
-						<td class="num" th:text="${h.price() != null} ? ${#numbers.formatDecimal(h.price(), 1, 'COMMA', 2, 'POINT')} : '—'">58.75</td>
+						<td class="num">
+							<span th:text="${h.price() != null} ? ${#numbers.formatDecimal(h.price(), 1, 'COMMA', 2, 'POINT')} : '—'">58.75</span>
+							<span class="cell-sub" th:text="|成本 ${#numbers.formatDecimal(h.averageCost(), 1, 'COMMA', 2, 'POINT')}|">成本 50.02</span>
+						</td>
 						<td class="num" th:text="${h.marketValue() != null} ? ${@money.plain(h.marketValue())} : '—'">58,750</td>
-						<td class="num" th:classappend="${h.unrealized() != null and h.unrealized().signum() < 0} ? 'negative' : ''"
-								th:text="${h.unrealized() != null} ? ${@money.signed(h.unrealized())} : '—'">+8,730</td>
-						<td class="num" th:text="${h.returnPercent() != null} ? |${h.returnPercent()}%| : '—'">17.45%</td>
-						<td class="num" th:text="${h.totalReturnPercent() != null} ? |${h.totalReturnPercent()}%| : '—'">17.45%</td>
-						<td class="num" th:text="${@money.plain(h.dividends())}">0</td>
+						<td class="num">
+							<span th:classappend="${h.unrealized() != null and h.unrealized().signum() < 0} ? 'negative' : ''"
+									th:text="${h.unrealized() != null} ? ${@money.signed(h.unrealized())} : '—'">+8,730</span>
+							<span class="cell-sub" th:text="${h.returnPercent() != null} ? |報酬率 ${h.returnPercent()}%| : '報酬率 —'">報酬率 17.45%</span>
+						</td>
+						<td class="num">
+							<span th:text="${@money.plain(h.dividends())}">0</span>
+							<span class="cell-sub" th:text="${h.totalReturnPercent() != null} ? |含息 ${h.totalReturnPercent()}%| : '含息 —'">含息 17.45%</span>
+						</td>
 						<td class="num">
 							<span th:text="${h.annualDividend() != null} ? ${@money.plain(h.annualDividend())} : '—'">6,880</span>
 							<!-- 展開列（DR-093）：下次配息、一年配幾次、最近除息；切換只用 app.js 改 hidden，不做計算 -->
@@ -117,7 +124,7 @@
 						<td th:text="${h.sources()}">自有 100%</td>
 					</tr>
 					<tr class="detail-row" th:id="|shares-check-${h.stockId()}|" th:hidden="${checkCode == null or checkCode != h.code()}">
-						<td colspan="11">
+						<td colspan="8">
 							<div class="actual-panel">
 								<form method="get" th:action="@{/stocks} + |#shares-check-${h.stockId()}|" class="actual-form">
 									<input type="hidden" name="check" th:value="${h.code()}">
@@ -163,7 +170,7 @@
 						</td>
 					</tr>
 					<tr class="detail-row" th:id="|dividend-outlook-${h.stockId()}|" hidden>
-						<td colspan="11">
+						<td colspan="8">
 							<div class="detail-grid" th:with="o=${h.outlook()}">
 								<div>
 									<span class="detail-label">下次配息</span>
