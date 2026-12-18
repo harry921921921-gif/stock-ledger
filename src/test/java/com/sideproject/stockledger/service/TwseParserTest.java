@@ -177,4 +177,17 @@ class TwseParserTest {
 		assertThat(notices.get(1).cashPerShare()).isNull();
 	}
 
+	/** 民國 99 年（2010）以前的年份只有兩位數，證交所在前面補空白：「 99/12/01」（2026-12-18 實測，DR-102）。 */
+	@Test
+	void monthlyTwoDigitRocYearWithLeadingSpace() {
+		String json = """
+				{"stat":"OK","fields":["日期","成交股數","成交金額","開盤價","最高價","最低價","收盤價","漲跌價差","成交筆數","註記"],
+				"data":[[" 99/12/01","12,684,432","731,551,429","57.10","58.00","57.10","58.00","+0.90","1,964",""]]}
+				""";
+		List<TwseParser.DailyQuote> quotes = TwseParser.parseMonthlyQuotes("0050", json);
+		assertThat(quotes).hasSize(1);
+		assertThat(quotes.get(0).date()).isEqualTo(java.time.LocalDate.of(2010, 12, 1));
+		assertThat(quotes.get(0).close()).isEqualByComparingTo("58.00");
+	}
+
 }

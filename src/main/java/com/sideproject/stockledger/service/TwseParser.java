@@ -121,7 +121,7 @@ final class TwseParser {
 				continue;
 			}
 			try {
-				result.add(new DailyQuote(code, null, rocDate(row.get(0).asString().replace("/", "")), close));
+				result.add(new DailyQuote(code, null, rocDate(row.get(0).asString().strip().replace("/", "")), close));
 			}
 			catch (IllegalArgumentException ex) {
 				// 日期壞掉的那一列略過，不影響整個月
@@ -375,7 +375,7 @@ final class TwseParser {
 				continue;
 			}
 			try {
-				result.add(new DailyQuote(code, null, rocDate(row.get(0).asString().replace("/", "")), close));
+				result.add(new DailyQuote(code, null, rocDate(row.get(0).asString().strip().replace("/", "")), close));
 			}
 			catch (IllegalArgumentException ex) {
 				// 日期壞掉的那一列略過

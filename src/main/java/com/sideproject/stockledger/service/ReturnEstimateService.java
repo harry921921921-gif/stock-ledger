@@ -140,14 +140,15 @@ public class ReturnEstimateService {
 	}
 
 	/**
-	 * 官方最早有完整資料的日子（spec 5.7-2）：ETF（含債券 ETF）是除權息表的起點，上市 2003-05-05、上櫃 2008-01-01；
+	 * 官方最早有完整資料的日子（spec 5.7-2）：ETF（含債券 ETF）上市 2010-01-04、上櫃 2008-01-01；
 	 * 一般股票是減資表的起點，上市 2011-01-01、上櫃 2013-01-01。
+	 * 上市 ETF 的除權息表雖然從 2003 年起，但起點收盤價要用證交所個股日成交資訊，它最早只到 2010-01-04（2026-12-18 實測）。
 	 */
 	static LocalDate dataStart(Stock stock) {
 		boolean etf = stock.getKind() != StockKind.STOCK;
 		boolean tpex = stock.getMarket() == StockMarket.TPEX;
 		if (etf) {
-			return tpex ? LocalDate.of(2008, 1, 1) : LocalDate.of(2003, 5, 5);
+			return tpex ? LocalDate.of(2008, 1, 1) : LocalDate.of(2010, 1, 4);
 		}
 		return tpex ? LocalDate.of(2013, 1, 1) : LocalDate.of(2011, 1, 1);
 	}

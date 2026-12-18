@@ -155,6 +155,21 @@ class ReturnEstimateServiceTest {
 		assertThat(s.note()).isEqualTo("2011 年以前上市；官方資料最早只到 2011 年，所以從 2011-01-03 起算");
 	}
 
+/** 上市 ETF：證交所個股日成交資訊最早只到 2010-01-04（2026-12-18 實測），2003 年上市的 0050 從那天起算。 */
+	@Test
+	void estimate_twseEtfFromStockDayStart() {
+		markReady();
+		Long id = stock("0050", StockMarket.TWSE);
+		price(id, today, "90.00");
+		tradedFrom(YearMonth.of(2010, 1), 4, "55.00");
+
+		StockReturnView s = service.stockReturn("0050");
+
+		assertThat(s.problem()).isNull();
+		assertThat(s.start()).isEqualTo(LocalDate.of(2010, 1, 4));
+		assertThat(s.note()).isEqualTo("2010 年以前上市；官方資料最早只到 2010 年，所以從 2010-01-04 起算");
+	}
+
 	@Test
 	void estimate_tpexFlag() {
 		markReady();
