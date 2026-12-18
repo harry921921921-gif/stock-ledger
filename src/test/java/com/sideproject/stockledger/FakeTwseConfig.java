@@ -169,6 +169,27 @@ public class FakeTwseConfig {
 			return split(tpexEtfSplitResults);
 		}
 
+		// ---------- 報酬計算機的歷史參考價（DR-101）：預設都是合法的空表 ----------
+
+		public String twseParResults = TWSE_SPLIT_EMPTY;
+		public String twseReductionResults = TWSE_SPLIT_EMPTY;
+		public String tpexReductionResults = TPEX_SPLIT_EMPTY;
+
+		@Override
+		public String twseParChangeResultsJson(LocalDate from, LocalDate to) {
+			return twseParResults;
+		}
+
+		@Override
+		public String twseReductionResultsJson(LocalDate from, LocalDate to) {
+			return twseReductionResults;
+		}
+
+		@Override
+		public String tpexReductionResultsJson(LocalDate from, LocalDate to) {
+			return tpexReductionResults;
+		}
+
 		// ---------- 配息資料補齊（DR-093） ----------
 
 		public static final String TWSE_HISTORY_EMPTY = "{\"stat\":\"OK\",\"fields\":[\"資料日期\",\"股票代號\",\"股票名稱\",\"權值+息值\",\"權/息\"],\"data\":[]}";

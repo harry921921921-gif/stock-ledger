@@ -58,6 +58,17 @@ public interface TwseClient {
 	/** 櫃買中心網站「除權除息計算結果表」exDailyQ，from～to 已除權除息的。 */
 	String tpexDividendHistoryJson(LocalDate from, LocalDate to);
 
+	// ---------- 報酬計算機的歷史參考價（DR-101） ----------
+
+	/** 證交所網站「變更股票面額恢復買賣參考價」TWTB8U，from～to 恢復買賣的。 */
+	String twseParChangeResultsJson(LocalDate from, LocalDate to);
+
+	/** 證交所網站「減資恢復買賣參考價」TWTAUU，from～to 恢復買賣的（官方只到 2011-01-01）。 */
+	String twseReductionResultsJson(LocalDate from, LocalDate to);
+
+	/** 櫃買中心網站「減資恢復買賣參考價」revivt，from～to 恢復買賣的。 */
+	String tpexReductionResultsJson(LocalDate from, LocalDate to);
+
 	/** 公開資訊觀測站「公司股利分派公告資料彙總表」t108sb27（HTML），某市場某一年（民國年）的公告。 */
 	String mopsPayDatesHtml(StockMarket market, int rocYear);
 

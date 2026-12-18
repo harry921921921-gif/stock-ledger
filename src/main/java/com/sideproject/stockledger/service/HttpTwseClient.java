@@ -32,7 +32,8 @@ public class HttpTwseClient implements TwseClient {
 			@Value("${app.tpex.info-url:https://info.tpex.org.tw}") String tpexInfoUrl) {
 		SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
 		factory.setConnectTimeout(Duration.ofSeconds(30));
-		factory.setReadTimeout(Duration.ofSeconds(30));
+		// 證交所除權息表一次查一年要十幾秒，尖峰時更久（spec 7.1-8）
+		factory.setReadTimeout(Duration.ofSeconds(60));
 		this.client = RestClient.builder().baseUrl(baseUrl).requestFactory(factory).build();
 		this.siteClient = RestClient.builder().baseUrl(siteUrl).requestFactory(factory).build();
 		this.tpexClient = RestClient.builder().baseUrl(tpexUrl).requestFactory(factory).build();
@@ -163,6 +164,34 @@ public class HttpTwseClient implements TwseClient {
 	public String tpexDividendHistoryJson(LocalDate from, LocalDate to) {
 		return tpexSiteClient.post()
 			.uri("/www/zh-tw/bulletin/exDailyQ")
+			.contentType(MediaType.APPLICATION_FORM_URLENCODED)
+			.body("startDate=" + slash(from) + "&endDate=" + slash(to) + "&response=json")
+			.retrieve()
+			.body(String.class);
+	}
+
+	// ---------- 報酬計算機的歷史參考價（DR-101，2026-12-18 實測） ----------
+
+	@Override
+	public String twseParChangeResultsJson(LocalDate from, LocalDate to) {
+		return siteClient.get()
+			.uri("/rwd/zh/change/TWTB8U?startDate={from}&endDate={to}&response=json", basic(from), basic(to))
+			.retrieve()
+			.body(String.class);
+	}
+
+	@Override
+	public String twseReductionResultsJson(LocalDate from, LocalDate to) {
+		return siteClient.get()
+			.uri("/rwd/zh/reducation/TWTAUU?startDate={from}&endDate={to}&response=json", basic(from), basic(to))
+			.retrieve()
+			.body(String.class);
+	}
+
+	@Override
+	public String tpexReductionResultsJson(LocalDate from, LocalDate to) {
+		return tpexSiteClient.post()
+			.uri("/www/zh-tw/bulletin/revivt")
 			.contentType(MediaType.APPLICATION_FORM_URLENCODED)
 			.body("startDate=" + slash(from) + "&endDate=" + slash(to) + "&response=json")
 			.retrieve()
