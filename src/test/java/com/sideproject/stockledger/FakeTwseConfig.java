@@ -36,14 +36,18 @@ public class FakeTwseConfig {
 
 		public String monthly = "{}";
 		public int monthlyCalls;
+		/** 依月份回不同資料（報酬計算機找第一個交易日，DR-102）；沒設定的月份回 monthly。 */
+		public final java.util.Map<YearMonth, String> monthlyByMonth = new java.util.HashMap<>();
+		public final java.util.List<YearMonth> monthlyRequests = new java.util.ArrayList<>();
 
 		@Override
 		public String monthlyQuotesJson(String code, YearMonth month) {
 			monthlyCalls++;
+			monthlyRequests.add(month);
 			if (failure != null) {
 				throw failure;
 			}
-			return monthly;
+			return monthlyByMonth.getOrDefault(month, monthly);
 		}
 
 		// 開機補抓（DR-083）：帶日期的每日收盤行情；沒設定的日子回證交所「查不到」（國定假日）
@@ -77,14 +81,16 @@ public class FakeTwseConfig {
 		public RuntimeException tpexFailure;
 		public String tpexMonthly = "{}";
 		public int tpexMonthlyCalls;
+		public final java.util.Map<YearMonth, String> tpexMonthlyByMonth = new java.util.HashMap<>();
 
 		@Override
 		public String tpexMonthlyQuotesJson(String code, YearMonth month) {
 			tpexMonthlyCalls++;
+			monthlyRequests.add(month);
 			if (tpexFailure != null) {
 				throw tpexFailure;
 			}
-			return tpexMonthly;
+			return tpexMonthlyByMonth.getOrDefault(month, tpexMonthly);
 		}
 
 		@Override
@@ -174,19 +180,36 @@ public class FakeTwseConfig {
 		public String twseParResults = TWSE_SPLIT_EMPTY;
 		public String twseReductionResults = TWSE_SPLIT_EMPTY;
 		public String tpexReductionResults = TPEX_SPLIT_EMPTY;
+		public RuntimeException twseReductionFailure;
+
+		/** 報酬計算機的參考價表回到預設，請求紀錄也清掉（每個測試開始時呼叫）。 */
+		public void resetAdjustments() {
+			twseParResults = TWSE_SPLIT_EMPTY;
+			twseReductionResults = TWSE_SPLIT_EMPTY;
+			tpexReductionResults = TPEX_SPLIT_EMPTY;
+			twseReductionFailure = null;
+			resetSplits();
+			resetSchedule();
+		}
 
 		@Override
 		public String twseParChangeResultsJson(LocalDate from, LocalDate to) {
+			scheduleCalls.add("twsePar " + from + "~" + to);
 			return twseParResults;
 		}
 
 		@Override
 		public String twseReductionResultsJson(LocalDate from, LocalDate to) {
+			scheduleCalls.add("twseReduction " + from + "~" + to);
+			if (twseReductionFailure != null) {
+				throw twseReductionFailure;
+			}
 			return twseReductionResults;
 		}
 
 		@Override
 		public String tpexReductionResultsJson(LocalDate from, LocalDate to) {
+			scheduleCalls.add("tpexReduction " + from + "~" + to);
 			return tpexReductionResults;
 		}
 
