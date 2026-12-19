@@ -47,6 +47,27 @@ public final class SplitRatioCalculator {
 				&& ratio.compareTo(MAX_AUTO) <= 0;
 	}
 
+	/** 反分割比例 1/N 的誤差容許（公告比例存小數 8 位，例如 1/7 ＝ 0.14285714）。 */
+	private static final BigDecimal REVERSE_TOLERANCE = new BigDecimal("0.0001");
+
+	/**
+	 * 反分割公告的比例（分割後 ÷ 分割前，小於 1）轉回「N 股併一股」的 N（DR-105）。
+	 *
+	 * @return N 是 2～100 的整數時回 N；不是反分割、不是整數或超過 100 時 empty
+	 */
+	public static Optional<Integer> reverseWhole(BigDecimal ratio) {
+		if (ratio.signum() <= 0 || ratio.compareTo(BigDecimal.ONE) >= 0) {
+			return Optional.empty();
+		}
+		BigDecimal inverse = BigDecimal.ONE.divide(ratio, SCALE, RoundingMode.HALF_UP);
+		BigDecimal whole = inverse.setScale(0, RoundingMode.HALF_UP);
+		if (whole.compareTo(MIN_AUTO) < 0 || whole.compareTo(MAX_AUTO) > 0) {
+			return Optional.empty();
+		}
+		BigDecimal gap = inverse.subtract(whole).abs().divide(whole, SCALE, RoundingMode.HALF_UP);
+		return gap.compareTo(REVERSE_TOLERANCE) <= 0 ? Optional.of(whole.intValueExact()) : Optional.empty();
+	}
+
 	private static Optional<BigDecimal> nearestWhole(BigDecimal value) {
 		BigDecimal whole = value.setScale(0, RoundingMode.HALF_UP);
 		if (whole.signum() <= 0) {

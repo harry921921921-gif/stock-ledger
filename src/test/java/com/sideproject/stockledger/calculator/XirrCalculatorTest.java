@@ -101,6 +101,15 @@ class XirrCalculatorTest {
 		assertThat(flows).containsExactly(flow("2023-01-01", -1000), flow("2024-01-01", 1200));
 	}
 
+	/** 減資退款是收回的錢；反分割不是錢的進出（DR-105）。 */
+	@Test
+	void investmentFlows_capitalReductionRefundIsInflow() {
+		List<Flow> flows = XirrCalculator.investmentFlows(List.of(trade(TradeType.BUY, "2023-01-01", 50000),
+				trade(TradeType.REVERSE_SPLIT, "2023-06-01", 0), trade(TradeType.CAPITAL_REDUCTION, "2024-01-01", 3000)),
+				List.of(), BigDecimal.ZERO, LocalDate.parse("2025-01-01"));
+		assertThat(flows).containsExactly(flow("2023-01-01", -50000), flow("2024-01-01", 3000));
+	}
+
 	private static TradeEvent trade(TradeType type, String date, long amount) {
 		return new TradeEvent(null, type, LocalDate.parse(date), 1L, 1000, BigDecimal.valueOf(amount), Map.of());
 	}

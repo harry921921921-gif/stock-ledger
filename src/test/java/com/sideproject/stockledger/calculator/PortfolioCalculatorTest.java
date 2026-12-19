@@ -191,6 +191,69 @@ class PortfolioCalculatorTest {
 		assertThat(PortfolioCalculator.sharesOn(trades, S1, D.plusDays(5))).isEqualTo(600);
 	}
 
+	/** 反分割（DR-105）：00632R 七股併一股，7,000 股變 1,000 股，總成本不變。 */
+	@Test
+	void reverseSplit_keepsCost() {
+		Portfolio p = PortfolioCalculator.compute(List.of(
+				trade(TradeType.BUY, D, S1, 7000, "22960", Map.of()),
+				trade(TradeType.REVERSE_SPLIT, D.plusDays(1), S1, 6000, "0", Map.of())), List.of(), List.of());
+
+		Position pos = p.positions().get(S1);
+		assertThat(pos.shares()).isEqualTo(1000);
+		assertThat(pos.cost()).isEqualByComparingTo("22960");
+		assertThat(pos.averageCost()).isEqualByComparingTo("22.96");
+		assertThat(p.sales()).isEmpty();
+		assertThat(PortfolioCalculator.sharesOn(List.of(
+				trade(TradeType.BUY, D, S1, 7000, "22960", Map.of()),
+				trade(TradeType.REVERSE_SPLIT, D.plusDays(1), S1, 6000, "0", Map.of())), S1, D.plusDays(1))).isEqualTo(1000);
+	}
+
+	/** 減資（DR-105）：1,000 股成本 50,000，每 1,000 股換 700 股、每股退 3 元 → 700 股、成本 47,000，沒有已實現。 */
+	@Test
+	void capitalReduction_reducesSharesAndCost() {
+		Portfolio p = PortfolioCalculator.compute(List.of(
+				trade(TradeType.BUY, D, S1, 1000, "50000", Map.of()),
+				trade(TradeType.CAPITAL_REDUCTION, D.plusDays(1), S1, 300, "3000", Map.of())), List.of(), List.of());
+
+		Position pos = p.positions().get(S1);
+		assertThat(pos.shares()).isEqualTo(700);
+		assertThat(pos.cost()).isEqualByComparingTo("47000");
+		assertThat(pos.ownTag()).isEqualByComparingTo("47000");
+		assertThat(p.sales()).isEmpty();
+	}
+
+	/** 退款超過總成本：成本扣到 0，多的 1,000 算已實現獲利。 */
+	@Test
+	void capitalReduction_refundAboveCost_realizesExcess() {
+		Portfolio p = PortfolioCalculator.compute(List.of(
+				trade(TradeType.OPENING, D, S1, 1000, "2000", Map.of()),
+				trade(TradeType.CAPITAL_REDUCTION, D.plusDays(1), S1, 300, "3000", Map.of())), List.of(), List.of());
+
+		Position pos = p.positions().get(S1);
+		assertThat(pos.shares()).isEqualTo(700);
+		assertThat(pos.cost()).isEqualByComparingTo("0");
+		RealizedSale sale = p.sales().get(0);
+		assertThat(sale.shares()).isEqualTo(300);
+		assertThat(sale.costOfSold()).isEqualByComparingTo("2000");
+		assertThat(sale.proceeds()).isEqualByComparingTo("3000");
+		assertThat(sale.realized()).isEqualByComparingTo("1000");
+	}
+
+	/** 有借款出的錢：借款股數照 700 ÷ 1000 縮小，標記扣掉 退款 ÷ 成本（6%），借款已實現 ＝ 3,000 × 600 ÷ 1,000 − 1,800 ＝ 0。 */
+	@Test
+	void capitalReduction_scalesLoanShares() {
+		Portfolio p = PortfolioCalculator.compute(List.of(
+				trade(TradeType.BUY, D, S1, 1000, "50000", Map.of(LOAN_A, new BigDecimal("30000"))),
+				trade(TradeType.CAPITAL_REDUCTION, D.plusDays(1), S1, 300, "3000", Map.of())), List.of(),
+				List.of(new LoanFlow(LOAN_A, D, new BigDecimal("30000"))));
+
+		Position pos = p.positions().get(S1);
+		assertThat(pos.loanShares().get(LOAN_A)).isEqualByComparingTo("420");
+		assertThat(pos.loanTags().get(LOAN_A)).isEqualByComparingTo("28200");
+		assertThat(pos.ownTag()).isEqualByComparingTo("18800");
+		assertThat(p.loans().get(LOAN_A).realized()).isEqualByComparingTo("0");
+	}
+
 	private TradeEvent trade(TradeType type, LocalDate date, Long stock, long shares, String amount,
 			Map<Long, BigDecimal> loans) {
 		return new TradeEvent(nextId++, type, date, stock, shares, new BigDecimal(amount), loans);

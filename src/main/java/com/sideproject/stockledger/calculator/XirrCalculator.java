@@ -69,8 +69,14 @@ public final class XirrCalculator {
 			switch (t.type()) {
 				case OPENING, BUY -> flows.add(new Flow(t.date(), t.amount().negate()));
 				case SELL -> flows.add(new Flow(t.date(), t.amount()));
+				case CAPITAL_REDUCTION -> {
+					// 減資退款是拿回來的錢（DR-105）
+					if (t.amount().signum() > 0) {
+						flows.add(new Flow(t.date(), t.amount()));
+					}
+				}
 				default -> {
-					// 配股、分割不是錢的進出
+					// 配股、分割、反分割不是錢的進出
 				}
 			}
 		}

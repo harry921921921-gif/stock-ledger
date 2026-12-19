@@ -30,6 +30,17 @@ class SplitRatioCalculatorTest {
 			.satisfies(r -> assertThat(r).isEqualByComparingTo("24"));
 	}
 
+	/** 反分割的公告比例 1/N 轉回「N 股併一股」（DR-105）。 */
+	@Test
+	void reverseWhole() {
+		assertThat(SplitRatioCalculator.reverseWhole(d("0.14285714"))).contains(7);
+		assertThat(SplitRatioCalculator.reverseWhole(d("0.5"))).contains(2);
+		assertThat(SplitRatioCalculator.reverseWhole(d("0.2000000000"))).contains(5);
+		assertThat(SplitRatioCalculator.reverseWhole(d("0.4"))).isEmpty();
+		assertThat(SplitRatioCalculator.reverseWhole(d("2"))).isEmpty();
+		assertThat(SplitRatioCalculator.reverseWhole(d("0.005"))).isEmpty();
+	}
+
 	@Test
 	void fromPricesReverseSplit() {
 		// 00674R 反分割：5.18 → 25.90，五個單位併成一個
