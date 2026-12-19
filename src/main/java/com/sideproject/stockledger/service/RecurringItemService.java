@@ -20,6 +20,8 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.sideproject.stockledger.calculator.CashFlowCalculator;
+import com.sideproject.stockledger.calculator.DuePeriod;
 import com.sideproject.stockledger.calculator.RecurringScheduleCalculator;
 import com.sideproject.stockledger.dto.FillForm;
 import com.sideproject.stockledger.dto.RecurringItemForm;
@@ -216,6 +218,31 @@ public class RecurringItemService {
 	@Transactional(readOnly = true)
 	public List<RecurringItem> listMine() {
 		return items.findByUserIdOrderByNameAscIdAsc(currentUser.id());
+	}
+
+	/**
+	 * 現金流頁（現金流設計文件 6.2）：金額固定的項目在 from 到 through 月底的每一期，收入正、支出負。
+	 * 「每月自己填」的不算。入帳日是今天以前（含）的期數已經自動記帳，不再列。
+	 */
+	@Transactional(readOnly = true)
+	public List<CashFlowCalculator.Line> cashFlowLines(LocalDate from, YearMonth through) {
+		LocalDate today = today();
+		List<CashFlowCalculator.Line> lines = new ArrayList<>();
+		for (RecurringItem item : listMine()) {
+			if (item.getAmountMode() != AmountMode.FIXED) {
+				continue;
+			}
+			boolean income = item.getDirection() == RecurringDirection.INCOME;
+			for (DuePeriod p : RecurringScheduleCalculator.periodsThrough(item.rule(), through)) {
+				if (p.dueDate().isBefore(from) || !p.dueDate().isAfter(today)) {
+					continue;
+				}
+				lines.add(new CashFlowCalculator.Line(p.dueDate(),
+						income ? CashFlowCalculator.Category.INCOME : CashFlowCalculator.Category.EXPENSE,
+						income ? item.getAmount() : item.getAmount().negate(), null, false, item.getName()));
+			}
+		}
+		return lines;
 	}
 
 	/**

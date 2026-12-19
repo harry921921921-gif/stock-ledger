@@ -16,8 +16,10 @@
 			<td th:text="${r.nextDue() != null} ? ${r.nextDue()} : '—'">2026-11-05</td>
 			<td th:text="${r.accountName()}">銀行活存</td>
 			<td>
-				<a th:href="@{/recurring/{id}/edit(id=${r.id()})}">修改</a> ·
-				<a th:href="@{/assets/movements(item=${r.id()})}">看紀錄</a>
+				<span class="row-actions">
+					<a th:replace="~{fragments/icons :: edit(@{/recurring/{id}/edit(id=${r.id()})}, ${r.name()})}"></a>
+					<a th:href="@{/assets/movements(item=${r.id()})}">看紀錄</a>
+				</span>
 			</td>
 		</tr>
 	</tbody>

@@ -468,7 +468,8 @@ class FundingControllerTest {
 			.contains("name=\"newPledges[0].date\" value=\"2026-07-28\"")
 			.contains("name=\"newPledges[1].stockCode\"")
 			.doesNotContain("name=\"newPledges[2].stockCode\"")
-			.contains("質押後股票會從券商 App 的庫存消失，但還是你的資產。不記得成本就用質押那天的收盤價，報酬率會從那天開始算。")
+			.contains("照當初的<strong>買進紀錄</strong>填，一筆買進一列")
+			.doesNotContain("帶入那天收盤價")
 			.contains("name=\"formToken\" value=\"" + token + "\"");
 		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM loan", Integer.class)).isZero();
 
@@ -509,28 +510,6 @@ class FundingControllerTest {
 				.doesNotContain("name=");
 			assertThat(form.indexOf(first.group())).isLessThan(form.indexOf(">拿掉</button>"));
 		}
-	}
-
-	/** 「帶入收盤價」：價格空白的列填證交所那天的收盤價並註明來源，其他欄位不變。 */
-	@Test
-	@WithUserDetails(value = "fc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
-	void pricesButtonFillsAndKeepsOtherFields() throws Exception {
-		twse.failure = null;
-		twse.monthly = MONTHLY_00646;
-		MockHttpSession session = new MockHttpSession();
-		var params = pledgeParams();
-		params.remove("newPledges[0].price");
-
-		String html = mvc.perform(post("/funding/new/pledges").session(session).with(csrf()).param("action", "prices")
-				.param("formToken", openNewForm(session)).params(params))
-			.andExpect(status().isOk())
-			.andReturn().getResponse().getContentAsString();
-
-		assertThat(html).contains("name=\"newPledges[0].price\" value=\"75.15\"")
-			.contains("證交所 2026-07-28 收盤價")
-			.contains("value=\"玉山銀行\"")
-			.contains("name=\"newPledges[0].shares\" value=\"3000\"");
-		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM loan", Integer.class)).isZero();
 	}
 
 	/** 作廢有擔保股票的借款：提醒期初持股沒有刪。 */

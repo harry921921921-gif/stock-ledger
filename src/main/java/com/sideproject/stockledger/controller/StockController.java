@@ -21,17 +21,24 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
 import com.sideproject.stockledger.dto.AllocationLine;
 import com.sideproject.stockledger.dto.DividendForm;
+import com.sideproject.stockledger.dto.CorporateActionResult;
+import com.sideproject.stockledger.dto.VoidResult;
+import com.sideproject.stockledger.dto.ReductionForm;
 import com.sideproject.stockledger.dto.SplitForm;
 import com.sideproject.stockledger.dto.TradeForm;
+import com.sideproject.stockledger.entity.ActualBasis;
 import com.sideproject.stockledger.entity.CashAccount;
 import com.sideproject.stockledger.entity.Loan;
 import com.sideproject.stockledger.entity.Trade;
 import com.sideproject.stockledger.entity.TradeType;
 import com.sideproject.stockledger.service.AutoSplitService;
 import com.sideproject.stockledger.service.CashAccountService;
+import com.sideproject.stockledger.service.CashValidationException;
 import com.sideproject.stockledger.service.LoanService;
+import com.sideproject.stockledger.service.ShareCheckService;
 import com.sideproject.stockledger.service.SplitAlertService;
 import com.sideproject.stockledger.service.StockSettingService;
+import com.sideproject.stockledger.service.CapitalReductionService;
 import com.sideproject.stockledger.service.StockSplitService;
 import com.sideproject.stockledger.service.TradeService;
 import com.sideproject.stockledger.service.TradeValidationException;
@@ -47,6 +54,7 @@ public class StockController {
 	private static final String DIVIDEND_FORM = "stocks/dividend-form";
 
 	private static final String SPLIT_FORM = "stocks/split-form";
+	private static final String REDUCTION_FORM = "stocks/reduction-form";
 
 	private final TradeService trades;
 	private final LoanService loans;
@@ -56,9 +64,14 @@ public class StockController {
 	private final StockSplitService splits;
 	private final AutoSplitService autoSplits;
 	private final SplitAlertService splitAlerts;
+	private final ShareCheckService shareChecks;
+	private final CapitalReductionService reductions;
 
 	public StockController(TradeService trades, LoanService loans, CashAccountService accounts, FormTokens tokens,
-			StockSettingService stockSettings, StockSplitService splits, AutoSplitService autoSplits, SplitAlertService splitAlerts) {
+			StockSettingService stockSettings, StockSplitService splits, AutoSplitService autoSplits, SplitAlertService splitAlerts,
+			ShareCheckService shareChecks, CapitalReductionService reductions) {
+		this.reductions = reductions;
+		this.shareChecks = shareChecks;
 		this.splitAlerts = splitAlerts;
 		this.autoSplits = autoSplits;
 		this.splits = splits;
@@ -82,15 +95,38 @@ public class StockController {
 	@ModelAttribute("tradeTypes")
 	public TradeType[] tradeTypes() {
 		// 分割只能從「股票分割」記（DR-058），一般交易表單不列
-		return Arrays.stream(TradeType.values()).filter(t -> t != TradeType.SPLIT).toArray(TradeType[]::new);
+		return Arrays.stream(TradeType.values()).filter(t -> !t.isCorporateAction()).toArray(TradeType[]::new);
 	}
 
+	/** check、brokerShares：持股股數對帳（DR-092 第 4 階段），結果顯示在那一檔下面的對帳列。 */
 	@GetMapping("/stocks")
-	public String index(Model model) {
+	public String index(@RequestParam(required = false) String check,
+			@RequestParam(required = false) String brokerShares, Model model) {
 		// 先補記分割公告（DR-072），持股表才會是分割後的數字
 		autoSplits.applyPending();
 		model.addAttribute("view", trades.view());
+		model.addAttribute("dividendRecords", trades.dividendRecords());
+		if (check != null && !check.isBlank()) {
+			model.addAttribute("checkCode", check.strip());
+			model.addAttribute("checkInput", brokerShares);
+			try {
+				model.addAttribute("shareCheck", shareChecks.check(check, wholeShares(brokerShares)));
+			}
+			catch (TradeValidationException ex) {
+				model.addAttribute("shareCheckError", ex.getMessage());
+			}
+		}
 		return "stocks/index";
+	}
+
+	/** 打錯的、有小數的當成沒填（Service 會說「請填券商庫存股數」）。 */
+	private static Long wholeShares(String text) {
+		try {
+			return text == null || text.isBlank() ? null : Long.valueOf(text.strip().replace(",", ""));
+		}
+		catch (NumberFormatException ex) {
+			return null;
+		}
 	}
 
 	// ---------- 新增、修改、作廢交易 ----------
@@ -166,8 +202,11 @@ public class StockController {
 			RedirectAttributes redirect) {
 		trades.find(id);
 		try {
-			trades.voidTrade(id, reason);
-			redirect.addFlashAttribute("message", "已作廢這筆交易（自動記的現金異動也一起作廢）");
+			VoidResult voided = trades.voidTrade(id, reason);
+			redirect.addFlashAttribute("message", voided.collateralChanged()
+					? "已作廢這筆交易；擔保股數 " + String.format("%,d", voided.collateralBefore()) + " 股還原成 "
+							+ String.format("%,d", voided.collateralAfter()) + " 股，請到資金來源頁確認"
+					: "已作廢這筆交易（自動記的現金異動也一起作廢）");
 		}
 		catch (TradeValidationException ex) {
 			redirect.addFlashAttribute("message", ex.getMessage());
@@ -175,6 +214,80 @@ public class StockController {
 		return "redirect:/stocks";
 	}
 
+
+	// ---------- 用實際金額取代系統算的：配息（DR-092 第 1 階段） ----------
+
+	@PostMapping("/stocks/dividends/{id}/actual")
+	public String confirmDividend(@PathVariable Long id, @RequestParam(required = false) String amount,
+			@RequestParam(required = false) ActualBasis basis, @RequestParam(required = false) String otherReason,
+			RedirectAttributes redirect) {
+		BigDecimal value;
+		try {
+			value = amount == null || amount.isBlank() ? null : new BigDecimal(amount.strip().replace(",", ""));
+		}
+		catch (NumberFormatException ex) {
+			value = null;
+		}
+		try {
+			trades.confirmDividend(id, value, basis, otherReason);
+			redirect.addFlashAttribute("message", "已存成實際金額");
+		}
+		catch (CashValidationException | TradeValidationException ex) {
+			redirect.addFlashAttribute("message", ex.getMessage());
+		}
+		return "redirect:/stocks#dividend-" + id;
+	}
+
+	// ---------- 用實際金額取代系統算的：交易的手續費、證交稅（DR-092 第 2 階段） ----------
+
+	@PostMapping("/stocks/trades/{id}/actual")
+	public String confirmTradeActual(@PathVariable Long id, @RequestParam(required = false) String fee,
+			@RequestParam(required = false) String tax, @RequestParam(required = false) String amount,
+			@RequestParam(required = false) ActualBasis basis, @RequestParam(required = false) String otherReason,
+			RedirectAttributes redirect) {
+		try {
+			trades.confirmTradeActual(id, number(fee), number(tax), number(amount), basis, otherReason);
+			redirect.addFlashAttribute("message", "已存成實際金額");
+		}
+		catch (TradeValidationException | CashValidationException ex) {
+			redirect.addFlashAttribute("message", ex.getMessage());
+		}
+		return "redirect:/stocks#trade-" + id;
+	}
+
+	@PostMapping("/stocks/trades/{id}/revert")
+	public String revertTradeActual(@PathVariable Long id, RedirectAttributes redirect) {
+		try {
+			trades.revertTradeActual(id);
+			redirect.addFlashAttribute("message", "已改回系統算的金額");
+		}
+		catch (TradeValidationException | CashValidationException ex) {
+			redirect.addFlashAttribute("message", ex.getMessage());
+		}
+		return "redirect:/stocks#trade-" + id;
+	}
+
+	/** 空白是 null；打錯的數字也當 null（Service 會說「請填…」）。 */
+	private static BigDecimal number(String text) {
+		try {
+			return text == null || text.isBlank() ? null : new BigDecimal(text.strip().replace(",", ""));
+		}
+		catch (NumberFormatException ex) {
+			return null;
+		}
+	}
+
+	@PostMapping("/stocks/dividends/{id}/revert")
+	public String revertDividend(@PathVariable Long id, RedirectAttributes redirect) {
+		try {
+			trades.revertDividend(id);
+			redirect.addFlashAttribute("message", "已改回系統算的金額");
+		}
+		catch (CashValidationException | TradeValidationException ex) {
+			redirect.addFlashAttribute("message", ex.getMessage());
+		}
+		return "redirect:/stocks#dividend-" + id;
+	}
 	// ---------- 年配息次數（共用資料，只有管理者；StockSettingService 方法層也擋） ----------
 
 	@PostMapping("/stocks/{code}/dividends-per-year")
@@ -210,7 +323,7 @@ public class StockController {
 			@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date, Model model,
 			HttpSession session) {
 		// 從分割提醒點進來會帶代號與日期（DR-072）
-		model.addAttribute("form", new SplitForm(date == null ? trades.today() : date, code, null));
+		model.addAttribute("form", new SplitForm(date == null ? trades.today() : date, code, null, false));
 		model.addAttribute("formToken", tokens.issue(session));
 		return SPLIT_FORM;
 	}
@@ -227,7 +340,7 @@ public class StockController {
 			redirect.addFlashAttribute("message", "這個表單已經送出過或已失效，沒有重複新增；請在下方確認");
 			return "redirect:/stocks";
 		}
-		Trade saved;
+		CorporateActionResult saved;
 		try {
 			saved = splits.record(form);
 		}
@@ -241,9 +354,64 @@ public class StockController {
 			tokens.restore(session, formToken);
 			throw ex;
 		}
-		redirect.addFlashAttribute("message", "已記錄分割：" + form.stockCode() + " 一股變 " + form.ratio() + " 股（增加 "
-				+ String.format("%,d", saved.getShares()) + " 股，擔保股數也一起乘上 " + form.ratio() + "）");
+		redirect.addFlashAttribute("message", form.reverse()
+				? "已記錄反分割：" + form.stockCode() + " " + form.ratio() + " 股併一股（" + String.format("%,d", saved.sharesBefore())
+						+ " 股變 " + String.format("%,d", saved.sharesAfter()) + " 股" + collateralChange(saved) + "）"
+				: "已記錄分割：" + form.stockCode() + " 一股變 " + form.ratio() + " 股（增加 "
+						+ String.format("%,d", saved.trade().getShares()) + " 股，擔保股數也一起乘上 " + form.ratio() + "）");
 		return "redirect:/stocks";
+	}
+
+	// ---------- 減資（DR-105） ----------
+
+	@GetMapping("/stocks/reduction")
+	public String reductionForm(@RequestParam(required = false) String code,
+			@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date, Model model,
+			HttpSession session) {
+		// 從減資提醒點進來會帶代號與恢復買賣日
+		model.addAttribute("form", new ReductionForm(date == null ? trades.today() : date, code, null, null, null));
+		model.addAttribute("formToken", tokens.issue(session));
+		return REDUCTION_FORM;
+	}
+
+	@PostMapping("/stocks/reduction")
+	public String recordReduction(@ModelAttribute("form") ReductionForm form, BindingResult result,
+			@RequestParam(required = false) String formToken, HttpSession session, Model model,
+			RedirectAttributes redirect) {
+		if (result.hasErrors()) {
+			model.addAttribute("formToken", formToken);
+			return REDUCTION_FORM;
+		}
+		if (!tokens.consume(session, formToken)) {
+			redirect.addFlashAttribute("message", "這個表單已經送出過或已失效，沒有重複新增；請在下方確認");
+			return "redirect:/stocks";
+		}
+		CorporateActionResult saved;
+		try {
+			saved = reductions.record(form);
+		}
+		catch (TradeValidationException ex) {
+			tokens.restore(session, formToken);
+			result.reject("invalid", ex.getMessage());
+			model.addAttribute("formToken", formToken);
+			return REDUCTION_FORM;
+		}
+		catch (RuntimeException ex) {
+			tokens.restore(session, formToken);
+			throw ex;
+		}
+		String shares = "已記錄 " + form.stockCode() + " 減資：" + String.format("%,d", saved.sharesBefore()) + " 股變 "
+				+ String.format("%,d", saved.sharesAfter()) + " 股" + collateralChange(saved);
+		redirect.addFlashAttribute("message", saved.accountName() == null ? shares + "，沒有退款"
+				: shares + "，退款 " + String.format("%,d", saved.refund().longValueExact()) + " 元進" + saved.accountName());
+		return "redirect:/stocks";
+	}
+
+	/** 減資提醒的「我已處理」（DR-105）：之後這筆減資不再提醒。 */
+	@PostMapping("/stocks/reduction-alerts/dismiss")
+	public String dismissReductionAlert(@RequestParam Long eventId) {
+		reductions.dismissAlert(eventId);
+		return "redirect:/";
 	}
 
 	/** 跌幅提醒的「不是分割」（DR-072）：之後這檔這天不再提醒。 */
@@ -308,4 +476,9 @@ public class StockController {
 				form.price(), form.fee(), form.tax(), form.amount(), lines);
 	}
 
+	/** 反分割、減資的成功訊息：有質押時寫出擔保股數前後（DR-107）；沒有質押回空字串。 */
+	private static String collateralChange(CorporateActionResult saved) {
+		return saved.collateralBefore() == 0 ? ""
+				: "，擔保 " + String.format("%,d", saved.collateralBefore()) + " 股變 " + String.format("%,d", saved.collateralAfter()) + " 股";
+	}
 }

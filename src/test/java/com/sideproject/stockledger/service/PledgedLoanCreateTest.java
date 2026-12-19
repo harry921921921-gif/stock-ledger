@@ -173,76 +173,21 @@ class PledgedLoanCreateTest {
 	@Test
 	void rowChecksUseLoanMessages() {
 		assertThatThrownBy(() -> loans.validate(pledgeForm(List.of(line("9999", 3000L, "75.15")))))
-			.isInstanceOf(LoanValidationException.class).hasMessage("找不到這個上市或上櫃股票代號：9999");
+			.isInstanceOf(LoanValidationException.class).hasMessage("第 1 列：找不到這個上市或上櫃股票代號：9999");
 		assertThatThrownBy(() -> loans.validate(pledgeForm(List.of(line("00646", 0L, "75.15")))))
-			.isInstanceOf(LoanValidationException.class).hasMessage("請輸入股數（正整數）");
+			.isInstanceOf(LoanValidationException.class).hasMessage("第 1 列：請輸入股數（正整數）");
 		assertThatThrownBy(() -> loans.validate(pledgeForm(List.of(line("00646", 3000L, null)))))
-			.isInstanceOf(LoanValidationException.class).hasMessage("請輸入價格");
+			.isInstanceOf(LoanValidationException.class).hasMessage("第 1 列：請照買進紀錄填買進價格（不能空白）");
 		assertThatThrownBy(() -> loans.validate(pledgeForm(List.of(line("00646", 3000L, "0")))))
-			.isInstanceOf(LoanValidationException.class).hasMessage("請輸入價格");
+			.isInstanceOf(LoanValidationException.class).hasMessage("第 1 列：請照買進紀錄填買進價格（不能空白）");
 		assertThatThrownBy(() -> loans.validate(pledgeForm(List.of(new NewPledgeLine("00646", 3000L, null,
 				new BigDecimal("75.15"), null)))))
-			.isInstanceOf(LoanValidationException.class).hasMessage("請選擇質押日期");
+			.isInstanceOf(LoanValidationException.class).hasMessage("第 1 列：請選擇買進日期");
 		LoanForm credit = withType(pledgeForm(List.of(line("00646", 3000L, "75.15"))), LoanType.CREDIT);
 		assertThatThrownBy(() -> loans.validate(credit))
 			.isInstanceOf(LoanValidationException.class).hasMessage("只有股票質押要選擔保股票");
 		// 只有日期的空列略過
 		loans.validate(pledgeForm(List.of(new NewPledgeLine(null, null, PLEDGE_DAY, null, null))));
-	}
-
-	/** 價格空白、代號與日期都有的列：帶入證交所那天的收盤價並註明來源。 */
-	@Test
-	void fillPricesUsesClose() {
-		twse.monthly = TwseParserTest.MONTHLY;
-
-		List<NewPledgeLine> filled = loans.fillPrices(List.of(line("00646", 3000L, null),
-				line("00662", 2000L, "115.70"), new NewPledgeLine(null, 1000L, PLEDGE_DAY, null, null)));
-
-		assertThat(filled.get(0).price()).isEqualByComparingTo("75.15");
-		assertThat(filled.get(0).priceNote()).isEqualTo("證交所 2026-07-28 收盤價");
-		assertThat(filled.get(0).shares()).isEqualTo(3000L);
-		assertThat(filled.get(1)).isEqualTo(line("00662", 2000L, "115.70"));
-		assertThat(filled.get(2)).isEqualTo(new NewPledgeLine(null, 1000L, PLEDGE_DAY, null, null));
-		assertThat(twse.monthlyCalls).isEqualTo(1);
-	}
-
-	/** 同一檔同一個月的兩個假日：只問證交所一次。 */
-	@Test
-	void fillPricesFetchesEachMonthOnce() {
-		twse.monthly = TwseParserTest.MONTHLY;
-
-		List<NewPledgeLine> filled = loans.fillPrices(List.of(
-				new NewPledgeLine("00646", 3000L, LocalDate.of(2026, 7, 25), null, null),
-				new NewPledgeLine("00646", 2000L, LocalDate.of(2026, 7, 26), null, null)));
-
-		assertThat(filled.get(0).price()).isNull();
-		assertThat(filled.get(1).price()).isNull();
-		assertThat(twse.monthlyCalls).isEqualTo(1);
-	}
-
-	@Test
-	void fillPricesHolidayLeavesBlank() {
-		twse.monthly = TwseParserTest.MONTHLY;
-
-		List<NewPledgeLine> filled = loans.fillPrices(
-				List.of(new NewPledgeLine("00646", 3000L, LocalDate.of(2026, 7, 26), null, null)));
-
-		assertThat(filled.get(0).price()).isNull();
-		assertThat(filled.get(0).priceNote()).isEqualTo("那天沒有收盤價（休市或還沒有資料），請自己填");
-	}
-
-	/** 日期晚於今天或早於 2000-01-01 的列：不問證交所、不留抓價紀錄，原樣回傳。 */
-	@Test
-	void fillPricesSkipsDatesOutOfRange() {
-		twse.monthly = TwseParserTest.MONTHLY;
-		int logsBefore = count("price_update_log");
-		List<NewPledgeLine> rows = List.of(
-				new NewPledgeLine("00646", 3000L, LocalDate.now(clock).plusDays(1), null, null),
-				new NewPledgeLine("00646", 3000L, LocalDate.of(1999, 12, 31), null, null));
-
-		assertThat(loans.fillPrices(rows)).isEqualTo(rows);
-		assertThat(twse.monthlyCalls).isZero();
-		assertThat(count("price_update_log")).isEqualTo(logsBefore);
 	}
 
 	/**

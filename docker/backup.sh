@@ -6,7 +6,10 @@
 # - 只保留最近 BACKUP_KEEP 份（預設 30 份）。用份數不用天數：很久沒記帳時也不會把舊備份全部刪光。
 # - 先寫成 .tmp，成功才改名，避免留下壞掉的備份檔。
 # - 每次備份完（成功或失敗）在資料庫的 backup_log 記一筆（DR-067）；沒變動跳過的不記。
-# 密碼從環境變數 MYSQL_PWD 讀（docker-compose.yml 由 .env 帶入），不寫在這裡。
+# - 備份檔用 gpg 加密（AES-256，密碼 BACKUP_PASSPHRASE；spec 7.3-9、DR-080）後才放進資料夾，資料夾裡不會出現沒加密的備份。
+#   寫完會試解一次，確認解得開、mysqldump 也有跑完，才算成功。沒設 BACKUP_PASSPHRASE 就不備份、記一筆失敗，絕不存成明文。
+# 密碼從環境變數 MYSQL_PWD、BACKUP_PASSPHRASE 讀（docker-compose.yml 由 .env 帶入），不寫在這裡；
+# 交給 gpg 時走 stdin 或檔案描述子，不放在指令參數裡（參數會出現在程序列表）。
 set -u
 DB_HOST="${DB_HOST:-db}"
 DB_NAME="${DB_NAME:-stock_manager}"
@@ -34,11 +37,33 @@ fingerprint() {
 	mysql -N -h "$DB_HOST" -u root "$DB_NAME" -e "CHECKSUM TABLE $tables" 2>/dev/null | md5sum | cut -d' ' -f1
 }
 
+# 把加密的備份檔解成 SQL 印到 stdout（還原、演練、寫完後的檢查都用它）。密碼從 stdin 交給 gpg。
+# --no-symkey-cache：不讓 gpg-agent 記住密碼，每次都要真的用密碼解。
+decrypt() {
+	printf '%s' "$BACKUP_PASSPHRASE" | gpg -q --batch --pinentry-mode loopback --no-symkey-cache \
+		--passphrase-fd 0 --decrypt "$1" | gunzip
+}
+
+# mysqldump → gzip → gpg 加密寫到 $1；stdin 是資料，所以密碼改用 fd 3 交給 gpg。
+encrypt_dump() {
+	mysqldump -h "$DB_HOST" -u root --single-transaction --routines --triggers --set-gtid-purged=OFF \
+			--default-character-set=utf8mb4 "$DB_NAME" | gzip \
+		| gpg -q --batch --yes --pinentry-mode loopback --no-symkey-cache --passphrase-fd 3 \
+			--symmetric --cipher-algo AES256 --output "$1" 3<<EOF
+$BACKUP_PASSPHRASE
+EOF
+}
+
 backup() {
+	if [ -z "${BACKUP_PASSPHRASE:-}" ]; then
+		echo "$(date '+%F %T') 沒有設定 BACKUP_PASSPHRASE（.env），不備份：不存沒加密的備份（spec 7.3-9）" >&2
+		log_db FAILURE NULL
+		return 1
+	fi
 	stamp=$(date +%Y%m%d-%H%M)
-	file="$DIR/${DB_NAME}-${stamp}.sql.gz"
-	if mysqldump -h "$DB_HOST" -u root --single-transaction --routines --triggers --set-gtid-purged=OFF \
-			--default-character-set=utf8mb4 "$DB_NAME" | gzip > "$file.tmp" && [ -s "$file.tmp" ]; then
+	file="$DIR/${DB_NAME}-${stamp}.sql.gz.gpg"
+	# 試解一次：確認密碼解得開，而且 mysqldump 有跑完（完整的 dump 最後一行是「-- Dump completed」）
+	if encrypt_dump "$file.tmp" && decrypt "$file.tmp" | tail -n 1 | grep -q '^-- Dump completed'; then
 		mv "$file.tmp" "$file"
 		echo "$(date '+%F %T') 備份完成：$file"
 		log_db SUCCESS "'$(basename "$file")'"
@@ -48,8 +73,8 @@ backup() {
 		log_db FAILURE NULL
 		return 1
 	fi
-	# 只留最近 KEEP 份（只刪這個資料庫的備份檔）
-	ls -1t "$DIR/${DB_NAME}-"*.sql.gz 2>/dev/null | tail -n +"$((KEEP + 1))" | while read -r old; do rm -f "$old"; done
+	# 只留最近 KEEP 份（只刪這個資料庫的備份檔；加密以前的 .sql.gz 也算在內，會被新的加密備份慢慢擠掉）
+	ls -1t "$DIR/${DB_NAME}-"*.sql.gz "$DIR/${DB_NAME}-"*.sql.gz.gpg 2>/dev/null | tail -n +"$((KEEP + 1))" | while read -r old; do rm -f "$old"; done
 }
 
 # 週一到週五、BACKUP_TIME 起 10 分鐘內、今天還沒檢查過
@@ -59,7 +84,14 @@ due() {
 		&& [ "$(cat "$CHECKED" 2>/dev/null)" != "$(date +%F)" ]
 }
 
+# 還原與演練用（docs/backup.md）：sh /tmp/backup.sh decrypt /backups/檔名.sql.gz.gpg → 印出解密後的 SQL
+if [ "${1:-}" = "decrypt" ]; then
+	decrypt "$2"
+	exit
+fi
+
 mkdir -p "$DIR"
+[ -n "${BACKUP_PASSPHRASE:-}" ] || echo "$(date '+%F %T') 警告：沒有設定 BACKUP_PASSPHRASE，到了備份時間也不會備份" >&2
 while true; do
 	if due; then
 		current=$(fingerprint)

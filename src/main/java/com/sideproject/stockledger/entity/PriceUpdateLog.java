@@ -24,6 +24,9 @@ public class PriceUpdateLog {
 	/** 證交所、櫃買中心的分割與面額變更公告（DR-072）。 */
 	public static final String SPLITS = "SPLITS";
 	public static final String TPEX_SPLITS = "TPEX_SPLITS";
+	/** 已除息的歷史、發放日（DR-093）。 */
+	public static final String DIVIDEND_HISTORY = "DIV_HISTORY";
+	public static final String PAY_DATES = "PAY_DATES";
 
 	@Id
 	@GeneratedValue(strategy = GenerationType.IDENTITY)

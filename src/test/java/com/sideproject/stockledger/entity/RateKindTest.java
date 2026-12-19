@@ -31,7 +31,27 @@ class RateKindTest {
 		assertThat(kindsWith(Scope.PERSONAL)).containsExactlyInAnyOrder(
 				RateKind.BROKERAGE_DISCOUNT,
 				RateKind.MIN_FEE_BOARD_LOT,
-				RateKind.MIN_FEE_ODD_LOT);
+				RateKind.MIN_FEE_ODD_LOT,
+				// 質押預設門檻（v1.35，DR-086：會變動的數字都要能在設定頁改）
+				RateKind.PLEDGE_WARN_DEFAULT,
+				RateKind.PLEDGE_CALL_DEFAULT,
+				RateKind.PLEDGE_TOPUP_DEFAULT,
+				// 借款年利率上限（v1.42，DR-097：使用者 2026-12-17 同意搬到設定頁）
+				RateKind.LOAN_RATE_MAX,
+				// 提醒天數（v1.36，DR-087）
+				RateKind.LOAN_DUE_REMINDER_DAYS,
+				RateKind.RECONCILE_REMINDER_DAYS,
+				RateKind.DIVIDEND_REMINDER_DAYS,
+				RateKind.BACKUP_REMINDER_DAYS);
+	}
+
+	@Test
+	void daysKindsAreReminders() {
+		assertThat(Arrays.stream(RateKind.values()).filter(k -> k.unit() == Unit.DAYS)).containsExactlyInAnyOrder(
+				RateKind.LOAN_DUE_REMINDER_DAYS,
+				RateKind.RECONCILE_REMINDER_DAYS,
+				RateKind.DIVIDEND_REMINDER_DAYS,
+				RateKind.BACKUP_REMINDER_DAYS);
 	}
 
 	@Test

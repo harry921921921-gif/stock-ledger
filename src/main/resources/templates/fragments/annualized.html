@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" xmlns:th="http://www.thymeleaf.org">
+<body>
+<!--/*
+  年化報酬率 XIRR（DR-100）的文字，數字由 TradeService 算好（dto.AnnualizedReturn）。
+  a.ok()：「年化 12.34%」；未滿一年：「年化：未滿一年」；算不出來：「年化 —」。
+  有期初持股時滑鼠停留提示起算日（期初日不一定是真的買進日，年化可能偏高）。
+*/-->
+<span th:fragment="text(a)"
+	th:title="${a.openingSince() != null} ? |期初持股從 ${a.openingSince()} 起算| : null"
+	th:text="${a.ok()} ? |年化 ${a.percent()}%| : (${a.underOneYear()} ? '年化：未滿一年' : '年化 —')">年化 18.52%</span>
+</body>
+</html>

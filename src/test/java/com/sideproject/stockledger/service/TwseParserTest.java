@@ -27,6 +27,15 @@ class TwseParserTest {
 			{"stat":"OK","date":"20260701","title":"115年07月 00646 元大S&P500       各日成交資訊","fields":["日期","成交股數","成交金額","開盤價","最高價","最低價","收盤價","漲跌價差","成交筆數","註記"],"data":[["115/07/27","2,555,126","194,255,606","76.00","76.20","75.80","76.20","+0.70","3,844",""],["115/07/28","11,632,330","875,670,735","75.40","75.50","75.15","75.15","-1.05","4,829",""],["115/07/29","0","0","--","--","--","--","0","0",""]]}
 			""";
 
+	/** 帶日期查到國定假日：證交所回「沒有符合條件的資料」，當成那天沒有收盤價（空清單），不是錯誤（DR-083）。 */
+	@Test
+	void dailyQuotesNoDataDayIsEmpty() {
+		assertThat(TwseParser.parseDailyQuotesOn("{\"stat\":\"很抱歉，沒有符合條件的資料!\",\"type\":\"ALLBUT0999\"}")).isEmpty();
+		assertThat(TwseParser.parseDailyQuotesOn(DAILY)).hasSize(3);
+		assertThatThrownBy(() -> TwseParser.parseDailyQuotesOn("{\"stat\":\"查詢日期大於今日\"}"))
+			.isInstanceOf(IllegalArgumentException.class);
+	}
+
 	@Test
 	void parsesMonthlyQuotes() {
 		List<TwseParser.DailyQuote> quotes = TwseParser.parseMonthlyQuotes("00646", MONTHLY);
@@ -166,6 +175,19 @@ class TwseParserTest {
 		assertThat(notices.get(0).exDate()).isEqualTo(LocalDate.of(2026, 11, 12));
 		assertThat(notices.get(0).cashPerShare()).isEqualByComparingTo("9.9147456");
 		assertThat(notices.get(1).cashPerShare()).isNull();
+	}
+
+	/** 民國 99 年（2010）以前的年份只有兩位數，證交所在前面補空白：「 99/12/01」（2026-12-18 實測，DR-102）。 */
+	@Test
+	void monthlyTwoDigitRocYearWithLeadingSpace() {
+		String json = """
+				{"stat":"OK","fields":["日期","成交股數","成交金額","開盤價","最高價","最低價","收盤價","漲跌價差","成交筆數","註記"],
+				"data":[[" 99/12/01","12,684,432","731,551,429","57.10","58.00","57.10","58.00","+0.90","1,964",""]]}
+				""";
+		List<TwseParser.DailyQuote> quotes = TwseParser.parseMonthlyQuotes("0050", json);
+		assertThat(quotes).hasSize(1);
+		assertThat(quotes.get(0).date()).isEqualTo(java.time.LocalDate.of(2010, 12, 1));
+		assertThat(quotes.get(0).close()).isEqualByComparingTo("58.00");
 	}
 
 }

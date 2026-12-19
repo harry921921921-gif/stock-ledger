@@ -3,6 +3,21 @@
 // 送出前確認：表單有 data-confirm（例如作廢）時先問一次；按「取消」就不送出。
 // 用 capture 階段，確保它比下面「鎖住按鈕」先執行；取消時按鈕也不會被鎖住。
 document.addEventListener('submit', function (event) {
+	// 作廢的圖示按鈕：另有 data-reason-prompt 時，用一個對話框同時確認（data-confirm 的話）和問原因（可不填），
+	// 填進表單裡隱藏的 reason；按「取消」就不送出
+	var ask = event.target.dataset.reasonPrompt;
+	if (ask) {
+		var reason = window.prompt((event.target.dataset.confirm || '') + '\n\n' + ask, '');
+		if (reason === null) {
+			event.preventDefault();
+			return;
+		}
+		var field = event.target.querySelector('input[name="reason"]');
+		if (field) {
+			field.value = reason;
+		}
+		return;
+	}
 	var message = event.target.dataset.confirm;
 	if (message && !window.confirm(message)) {
 		event.preventDefault();
@@ -29,6 +44,7 @@ document.addEventListener('submit', function (event) {
 // 只在 #cycle 是其中之一時顯示；沒寫 data-show-source 時看 #type（記一筆現金異動）。
 // 來源也可以是一組 radio（name="repaymentMethod"，看選中的那個）或 checkbox（勾了是它的 value，沒勾是空字串）。
 // 隱藏的欄位同時設 disabled，表單送出時就不會帶上切換前選的舊值。
+// data-show-for=">0" 表示來源是數字、大於 0 才顯示（減資的退款帳戶，DR-105）。
 // 沒有 JavaScript 時所有欄位都顯示，伺服器照規則檢查。
 (function () {
 	var sections = document.querySelectorAll('[data-show-for]');
@@ -63,7 +79,8 @@ document.addEventListener('submit', function (event) {
 			if (value === null) {
 				return;
 			}
-			var show = section.dataset.showFor.split(' ').indexOf(value) >= 0;
+			var show = section.dataset.showFor === '>0' ? Number(value) > 0
+				: section.dataset.showFor.split(' ').indexOf(value) >= 0;
 			section.hidden = !show;
 			section.querySelectorAll('input, select, textarea').forEach(function (field) {
 				field.disabled = !show;
@@ -73,6 +90,7 @@ document.addEventListener('submit', function (event) {
 	sections.forEach(function (section) {
 		sourceFields(sourceName(section)).forEach(function (field) {
 			field.addEventListener('change', apply);
+			field.addEventListener('input', apply);
 		});
 	});
 	// 按「上一頁」回來時瀏覽器會還原之前選的值，要再套用一次
@@ -90,4 +108,27 @@ window.addEventListener('pageshow', function () {
 			button.textContent = button.dataset.originalText;
 		}
 	});
+});
+
+// 表格的展開列（DR-093，例如持股的配息資訊）：按 ▸ 切換 aria-controls 指到的那一列；只切換顯示，不做計算。
+document.addEventListener('click', function (event) {
+	var button = event.target.closest('.expand-toggle');
+	if (!button) {
+		return;
+	}
+	var row = document.getElementById(button.getAttribute('aria-controls'));
+	if (!row) {
+		return;
+	}
+	var open = row.hidden;
+	row.hidden = !open;
+	button.setAttribute('aria-expanded', String(open));
+	// 就地修改按鈕（DR-092）用文字「✎ 改／收合」；持股表的展開用 ▸／▾
+	if (button.dataset.closedText) {
+		button.textContent = open ? button.dataset.openText : button.dataset.closedText;
+	}
+	else {
+		button.textContent = open ? '▾' : '▸';
+	}
+	button.setAttribute('aria-label', button.getAttribute('aria-label').replace(open ? '展開' : '收合', open ? '收合' : '展開'));
 });

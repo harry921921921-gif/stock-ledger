@@ -15,7 +15,7 @@
 			<ol th:replace="~{onboarding/layout :: stepper(${stepNumber})}"></ol>
 			<p th:replace="~{onboarding/layout :: backLink(${backUrl})}"></p>
 			<h1 tabindex="-1" autofocus>完成了</h1>
-			<p class="muted">之後的每月扣款、利息會自動記帳；股價每天晚上更新。要補資料或修改，到各頁面就可以。</p>
+			<p class="muted">之後的每月扣款、利息會自動記帳；股價在平日下午兩點多更新。要補資料或修改，到各頁面就可以；這張對照表之後在「設定 → 我的期初資料」也看得到。</p>
 			<div class="summary">
 				<div class="stat-card"><div class="stat-label">帳戶</div><div class="stat-value" th:text="${summary.accounts}">0</div></div>
 				<div class="stat-card"><div class="stat-label">借款</div><div class="stat-value" th:text="${summary.loans}">0</div></div>

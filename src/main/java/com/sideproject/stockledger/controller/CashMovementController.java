@@ -1,5 +1,6 @@
 package com.sideproject.stockledger.controller;
 
+import java.math.BigDecimal;
 import java.time.DateTimeException;
 import java.time.YearMonth;
 import java.util.List;
@@ -20,12 +21,15 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 import com.sideproject.stockledger.dto.CashMovementForm;
 import com.sideproject.stockledger.dto.ItemMovements;
 import com.sideproject.stockledger.dto.LoanMovementForm;
+import com.sideproject.stockledger.dto.MovementRow;
 import com.sideproject.stockledger.dto.MovementSearch;
 import com.sideproject.stockledger.dto.OpeningForm;
 import com.sideproject.stockledger.dto.ReconcileForm;
+import com.sideproject.stockledger.entity.ActualBasis;
 import com.sideproject.stockledger.entity.CashAccount;
 import com.sideproject.stockledger.entity.CashMovement;
 import com.sideproject.stockledger.entity.CashMovementType;
+import com.sideproject.stockledger.service.ActualAmountService;
 import com.sideproject.stockledger.service.CashAccountService;
 import com.sideproject.stockledger.service.CashMovementService;
 import com.sideproject.stockledger.service.CashValidationException;
@@ -48,9 +52,11 @@ public class CashMovementController {
 	private final CashAccountService accounts;
 	private final TotalAssetsService totalAssets;
 	private final FormTokens tokens;
+	private final ActualAmountService actualAmounts;
 
 	public CashMovementController(CashMovementService movements, CashAccountService accounts,
-			TotalAssetsService totalAssets, FormTokens tokens) {
+			TotalAssetsService totalAssets, FormTokens tokens, ActualAmountService actualAmounts) {
+		this.actualAmounts = actualAmounts;
 		this.movements = movements;
 		this.accounts = accounts;
 		this.totalAssets = totalAssets;
@@ -119,20 +125,77 @@ public class CashMovementController {
 			ItemMovements byItem = item != null ? totalAssets.byRecurringItem(item) : totalAssets.byLoan(loan);
 			model.addAttribute("byItem", byItem);
 			model.addAttribute("rows", byItem.rows());
+			model.addAttribute("viewLoan", loan);
+			addActuals(model, byItem.rows());
 			return "assets/movements";
 		}
 		if (q != null && !q.isBlank()) {
 			MovementSearch search = totalAssets.search(q);
 			model.addAttribute("search", search);
 			model.addAttribute("rows", search.rows());
+			addActuals(model, search.rows());
 			return "assets/movements";
 		}
 		YearMonth selected = parseMonth(month);
 		model.addAttribute("month", selected);
 		model.addAttribute("prevMonth", selected.minusMonths(1));
 		model.addAttribute("nextMonth", selected.plusMonths(1));
-		model.addAttribute("rows", totalAssets.movements(selected));
+		List<MovementRow> rows = totalAssets.movements(selected);
+		model.addAttribute("rows", rows);
+		addActuals(model, rows);
 		return "assets/movements";
+	}
+
+	/** 配息、借款還本、借款利息並列系統算的金額，可以就地改成實際金額（DR-092 第 2 階段）。 */
+	private void addActuals(Model model, List<MovementRow> rows) {
+		model.addAttribute("actuals", actualAmounts.cells(rows.stream().map(MovementRow::id).toList()));
+	}
+
+	// ---------- 用實際金額取代系統算的（DR-092 第 2 階段） ----------
+
+	/** loan：從借款的「看紀錄」來的，存好回到同一個借款的列表；否則回到那個月份。 */
+	@PostMapping("/assets/movements/{id}/actual")
+	public String confirmActual(@PathVariable Long id, @RequestParam(required = false) String amount,
+			@RequestParam(required = false) ActualBasis basis, @RequestParam(required = false) String otherReason,
+			@RequestParam(required = false) Long loan, RedirectAttributes redirect) {
+		CashMovement m = movements.find(id);
+		try {
+			actualAmounts.confirm(id, parseAmount(amount), basis, otherReason);
+			redirect.addFlashAttribute("message", "已存成實際金額");
+		}
+		catch (CashValidationException ex) {
+			redirect.addFlashAttribute("message", ex.getMessage());
+		}
+		return backToList(m, loan);
+	}
+
+	@PostMapping("/assets/movements/{id}/revert")
+	public String revertActual(@PathVariable Long id, @RequestParam(required = false) Long loan,
+			RedirectAttributes redirect) {
+		CashMovement m = movements.find(id);
+		try {
+			actualAmounts.revert(id);
+			redirect.addFlashAttribute("message", "已改回系統算的金額");
+		}
+		catch (CashValidationException ex) {
+			redirect.addFlashAttribute("message", ex.getMessage());
+		}
+		return backToList(m, loan);
+	}
+
+	/** 打錯的數字當成沒填，交給 Service 回「要是正整數」。 */
+	private static BigDecimal parseAmount(String amount) {
+		try {
+			return amount == null || amount.isBlank() ? null : new BigDecimal(amount.strip().replace(",", ""));
+		}
+		catch (NumberFormatException ex) {
+			return null;
+		}
+	}
+
+	private static String backToList(CashMovement m, Long loan) {
+		String anchor = "#movement-" + m.getId();
+		return loan != null ? "redirect:/assets/movements?loan=" + loan + anchor : redirectToMonth(m) + anchor;
 	}
 
 	// ---------- 修改與作廢 ----------
@@ -168,6 +231,8 @@ public class CashMovementController {
 			}
 			// 買進、賣出股票由交易自動記：改交易
 			case STOCK_BUY, STOCK_SELL -> "redirect:/stocks/trades/" + m.getTradeId() + "/edit";
+			// 減資退款：減資不能修改，回股票頁那筆交易（DR-105）
+			case STOCK_REDUCTION -> "redirect:/stocks#trade-" + m.getTradeId();
 		};
 	}
 

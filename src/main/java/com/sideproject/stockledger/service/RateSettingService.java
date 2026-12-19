@@ -56,6 +56,9 @@ public class RateSettingService {
 	/** 百分比輸入最多 4 位小數，÷ 100 後剛好是資料庫的 6 位，不會有進位。 */
 	private static final int MAX_INPUT_DECIMALS = 4;
 
+	/** 提醒天數上限：十年（spec 4.5-5）。 */
+	private static final BigDecimal MAX_DAYS = BigDecimal.valueOf(3650);
+
 	private final RateSettingRepository rates;
 	private final CurrentUser currentUser;
 	private final Clock clock;
@@ -77,6 +80,17 @@ public class RateSettingService {
 			.map(RateSetting::toCandidate)
 			.toList();
 		return EffectiveRateSelector.select(candidates, on).map(RateCandidate::value);
+	}
+
+	/**
+	 * 今天適用的提醒天數（spec 4.5-5、DR-087）。資料庫查不到（理論上 V18 一定有預設列）就用呼叫端給的保底值。
+	 */
+	@Transactional(readOnly = true)
+	public int reminderDays(RateKind kind, int fallback) {
+		if (kind.unit() != RateKind.Unit.DAYS) {
+			throw new IllegalArgumentException(kind + " 不是天數");
+		}
+		return findEffective(kind, LocalDate.now(clock)).map(BigDecimal::intValueExact).orElse(fallback);
 	}
 
 	/** 設定頁：每個種類一列，顯示今天適用的值與所有歷史版本。 */
@@ -127,6 +141,18 @@ public class RateSettingService {
 		if (kind == RateKind.BROKERAGE_DISCOUNT
 				&& (input.signum() <= 0 || input.compareTo(HUNDRED) > 0)) {
 			throw new RateValidationException("手續費折扣要大於 0、最多 100（例如 2.8 折填 28）");
+		}
+		if ((kind == RateKind.PLEDGE_WARN_DEFAULT || kind == RateKind.PLEDGE_CALL_DEFAULT
+				|| kind == RateKind.PLEDGE_TOPUP_DEFAULT)
+				&& (input.signum() <= 0 || input.compareTo(BigDecimal.valueOf(1000)) > 0)) {
+			throw new RateValidationException(kind.label() + "要大於 0%、最多 1000%（例如 166% 填 166）");
+		}
+		if (kind.unit() == RateKind.Unit.DAYS) {
+			if (input.compareTo(BigDecimal.ONE) < 0 || input.compareTo(MAX_DAYS) > 0
+					|| input.stripTrailingZeros().scale() > 0) {
+				throw new RateValidationException(kind.label() + "要是 1～3650 的整數（天）");
+			}
+			return input.setScale(STORED_SCALE, RoundingMode.HALF_UP);
 		}
 		if (kind.unit() == RateKind.Unit.AMOUNT) {
 			if (input.signum() < 0 || input.stripTrailingZeros().scale() > 0) {
@@ -190,6 +216,9 @@ public class RateSettingService {
 		}
 		if (kind.unit() == RateKind.Unit.RATIO) {
 			return format.format(value.movePointRight(2)) + "%";
+		}
+		if (kind.unit() == RateKind.Unit.DAYS) {
+			return format.format(value) + " 天";
 		}
 		return format.format(value) + " 元";
 	}

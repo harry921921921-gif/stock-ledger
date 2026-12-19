@@ -23,11 +23,14 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 
 import com.sideproject.stockledger.TestcontainersConfig;
+import com.sideproject.stockledger.calculator.XirrCalculator;
 import com.sideproject.stockledger.dto.AllocationLine;
 import com.sideproject.stockledger.dto.CashAccountForm;
 import com.sideproject.stockledger.dto.DividendForm;
 import com.sideproject.stockledger.dto.LoanForm;
+import com.sideproject.stockledger.dto.RateSettingForm;
 import com.sideproject.stockledger.dto.StocksView;
+import com.sideproject.stockledger.entity.RateKind;
 import com.sideproject.stockledger.dto.TradeForm;
 import com.sideproject.stockledger.entity.AppUser;
 import com.sideproject.stockledger.entity.CashAccountType;
@@ -48,6 +51,9 @@ class TradeServiceTest {
 
 	@Autowired
 	private TradeService service;
+
+	@Autowired
+	private RateSettingService rateSettings;
 
 	@Autowired
 	private LoanService loans;
@@ -294,6 +300,25 @@ class TradeServiceTest {
 	}
 
 	/**
+	 * 二代健保的配股照實際面額（DR-097）：現金 18,000 ＋ 同一天配股 200 股。面額 10 元 → 20,000 達門檻扣 422；
+	 * 彈性面額 1 元 → 18,200 沒達門檻不扣。
+	 */
+	@Test
+	void nhiCountsStockDividendAtActualParValue() {
+		service.create(new TradeForm(TradeType.OPENING, today.minusDays(30), "0056", null, 1000L,
+				new BigDecimal("33"), null, null, null, List.of()));
+		jdbc.update("INSERT INTO dividend (stock_id, ex_date, cash_per_share, stock_ratio, updated_at) VALUES (?, ?, 18, 0.2, NOW())",
+				etf, today.minusDays(1));
+
+		assertThat(service.view().dividendSuggestions()).singleElement()
+			.satisfies(s -> assertThat(s.nhi()).isEqualByComparingTo("422"));
+
+		jdbc.update("UPDATE stock SET par_value = 1 WHERE id = ?", etf);
+		assertThat(service.view().dividendSuggestions()).singleElement()
+			.satisfies(s -> assertThat(s.nhi()).isEqualByComparingTo("0"));
+	}
+
+	/**
 	 * 配息：已經除息、還沒記入帳的會列成建議（應領金額、二代健保）；記了實際入帳後就不再建議，累計配息增加。
 	 */
 	@Test
@@ -320,6 +345,21 @@ class TradeServiceTest {
 		assertThat(jdbc.queryForMap("SELECT type, nhi_amount FROM cash_movement")).containsEntry("type", "DIVIDEND");
 	}
 
+	/** 配息未入帳提醒天數可以自己設（DR-087）：設 30 天，40 天前除息的不再建議，20 天前的仍建議。 */
+	@Test
+	void dividendReminderUsesPersonalDays() {
+		rateSettings.addPersonalVersion(
+				new RateSettingForm(RateKind.DIVIDEND_REMINDER_DAYS, new BigDecimal("30"), today, null));
+		service.create(new TradeForm(TradeType.OPENING, today.minusDays(60), "0056", null, 1000L,
+				new BigDecimal("33"), null, null, null, List.of()));
+		jdbc.update("INSERT INTO dividend (stock_id, ex_date, cash_per_share, updated_at) VALUES (?, ?, 1, NOW())",
+				etf, today.minusDays(40));
+		assertThat(service.view().dividendSuggestions()).isEmpty();
+
+		jdbc.update("UPDATE dividend SET ex_date = ? WHERE stock_id = ?", today.minusDays(20), etf);
+		assertThat(service.view().dividendSuggestions()).hasSize(1);
+	}
+
 	/** 持股表：平均成本、現價、市值、帳面損益、報酬率、預估年配息（spec 5.4、5.6）。 */
 	@Test
 	void holdingsView() {
@@ -342,6 +382,31 @@ class TradeServiceTest {
 		assertThat(h.annualDividend()).isEqualByComparingTo("6880");
 		assertThat(v.marketValue()).isEqualByComparingTo("58750");
 		assertThat(v.priceDate()).isEqualTo(today.minusDays(1));
+		// 三天前才買：不年化（DR-100）
+		assertThat(h.annualized().status()).isEqualTo(XirrCalculator.Status.UNDER_ONE_YEAR);
+		assertThat(v.annualized().status()).isEqualTo(XirrCalculator.Status.UNDER_ONE_YEAR);
+	}
+
+	/**
+	 * 年化報酬率 XIRR（DR-100）：兩年前期初 50,000、三天前買進 58,770（含手續費 20），今天市值 120,000
+	 * → −50,000、−58,770（727 天後）、+120,000（730 天後）解出 10.62%；有期初持股要標起算日。
+	 */
+	@Test
+	void annualizedReturn() {
+		service.create(new TradeForm(TradeType.OPENING, today.minusDays(730), "0056", null, 1000L,
+				new BigDecimal("50"), null, null, null, List.of()));
+		service.create(buy(today.minusDays(3), 1000, "58.75", "20", List.of()));
+		jdbc.update("INSERT INTO stock_price (stock_id, trade_date, close_price) VALUES (?, ?, 60)", etf,
+				today.minusDays(1));
+
+		StocksView v = service.view();
+
+		var h = v.holdings().get(0);
+		assertThat(h.annualized().status()).isEqualTo(XirrCalculator.Status.OK);
+		assertThat(h.annualized().percent()).isEqualByComparingTo("10.62");
+		assertThat(h.annualized().openingSince()).isEqualTo(today.minusDays(730));
+		assertThat(v.annualized().percent()).isEqualByComparingTo("10.62");
+		assertThat(v.annualized().openingSince()).isEqualTo(today.minusDays(730));
 	}
 
 	@Test

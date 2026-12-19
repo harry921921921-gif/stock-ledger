@@ -28,7 +28,9 @@ import com.sideproject.stockledger.dto.CollateralPick;
 import com.sideproject.stockledger.dto.LoanCard;
 import com.sideproject.stockledger.dto.LoanForm;
 import com.sideproject.stockledger.dto.PrincipalForm;
+import com.sideproject.stockledger.dto.RateSettingForm;
 import com.sideproject.stockledger.dto.RateVersionForm;
+import com.sideproject.stockledger.entity.RateKind;
 import com.sideproject.stockledger.dto.TradeForm;
 import com.sideproject.stockledger.entity.AppUser;
 import com.sideproject.stockledger.entity.CashAccountType;
@@ -49,6 +51,9 @@ class LoanRepaymentServiceTest {
 
 	@Autowired
 	private LoanService loans;
+
+	@Autowired
+	private RateSettingService rateSettings;
 
 	@Autowired
 	private TradeService trades;
@@ -235,6 +240,19 @@ class LoanRepaymentServiceTest {
 		assertThat(c.dueSoon()).isTrue();
 		assertThat(overview.view(null).dueReminders()).singleElement()
 			.satisfies(r -> assertThat(r.daysToDue()).isEqualTo(-5));
+	}
+
+	/** 借款到期提醒天數可以自己設（DR-087）：設 10 天，20 天後到期不提醒、5 天後到期才提醒。 */
+	@Test
+	void dueReminderUsesPersonalDays() {
+		LocalDate today = LocalDate.now(clock);
+		rateSettings.addPersonalVersion(
+				new RateSettingForm(RateKind.LOAN_DUE_REMINDER_DAYS, new BigDecimal("10"), today, null));
+		Loan later = loans.create(withDue(withStart(bullet(List.of(), null), today.minusMonths(6)), today.plusDays(20)));
+		assertThat(card(later).dueSoon()).isFalse();
+
+		Loan soon = loans.create(withDue(withStart(bullet(List.of(), null), today.minusMonths(6)), today.plusDays(5)));
+		assertThat(card(soon).dueSoon()).isTrue();
 	}
 
 	@Test

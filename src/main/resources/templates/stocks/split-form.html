@@ -3,19 +3,18 @@
 <head>
 	<meta charset="UTF-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
-	<title>股票分割 · 台股資產帳本</title>
+	<title>分割／反分割 · 台股資產帳本</title>
 	<link rel="stylesheet" th:href="@{/css/app.css}">
 	<script th:src="@{/js/app.js}" defer></script>
 </head>
 <body>
-<!-- 股票分割（DR-058）：規則都在 StockSplitService，這裡只放欄位 -->
+<!-- 分割／反分割（DR-058、DR-105）：規則都在 StockSplitService，這裡只放欄位 -->
 <div class="app">
 	<aside th:replace="~{fragments/layout :: sidebar('stocks')}"></aside>
 	<main class="content">
 		<p class="breadcrumb"><a th:href="@{/stocks}">股票</a></p>
-		<h1>股票分割</h1>
-		<p class="muted">ETF 或股票「一股拆成好幾股」時記一筆（例如 00662 在 2026-11-17 一股拆成五股）。持股會乘上比例、總成本不變，
-			所以平均成本變成原本的幾分之一；這檔拿去質押的擔保股數也會一起乘上比例。不扣任何帳戶的錢，也不算配股。</p>
+		<h1>分割／反分割</h1>
+		<p class="muted">ETF 或股票「一股拆成好幾股」（分割）或「好幾股併成一股」（反分割）時記一筆。持股照比例變多或變少、總成本不變，所以平均成本跟著變；這檔拿去質押的擔保股數也會一起照比例調整。不扣任何帳戶的錢，也不算配股。</p>
 
 		<form class="form-card" method="post" th:object="${form}" th:action="@{/stocks/split}">
 			<p class="alert alert-error" th:if="${#fields.hasErrors('*')}" th:each="e : ${#fields.errors('*')}" th:text="${e}">錯誤訊息</p>
@@ -24,12 +23,24 @@
 			<label for="stockCode">股票代號</label>
 			<input id="stockCode" type="text" th:field="*{stockCode}" maxlength="10" placeholder="例如：00662" required>
 
-			<label for="date">分割後恢復交易的日期</label>
+			<label for="date">恢復交易的日期</label>
 			<input id="date" type="date" th:field="*{date}" required>
-			<p class="hint muted">這天以前（含當天）記的持股都會乘上比例；之後買的已經是分割後的股數，不會再乘。</p>
+			<p class="hint muted">這天以前（含當天）記的持股都會照比例調整；之後買的已經是調整後的股數。</p>
 
-			<label for="ratio">一股變成幾股</label>
-			<input id="ratio" type="number" min="2" max="100" th:field="*{ratio}" placeholder="一股拆成五股填 5" required>
+			<p class="label-text">種類</p>
+			<div class="method-group">
+				<label class="method"><input type="radio" name="reverse" value="false" th:checked="${!form.reverse()}">
+					<span><strong>分割</strong><small>一股拆成好幾股（例如 00662 一股拆五股）</small></span></label>
+				<label class="method"><input type="radio" name="reverse" value="true" th:checked="${form.reverse()}">
+					<span><strong>反分割</strong><small>好幾股併成一股（例如 00632R 七股併一股）</small></span></label>
+			</div>
+
+			<!-- 標籤與說明依種類切換（app.js 的 data-show-source／data-show-for）；比例欄位只有一個 -->
+			<div data-show-source="reverse" data-show-for="false"><label for="ratio">一股變成幾股</label></div>
+			<div data-show-source="reverse" data-show-for="true"><label for="ratio">幾股併成一股</label></div>
+			<input id="ratio" type="number" min="2" max="100" th:field="*{ratio}" placeholder="例如 5 或 7" required>
+			<p class="hint muted" data-show-source="reverse" data-show-for="false">一股拆成五股填 5。</p>
+			<p class="hint muted" data-show-source="reverse" data-show-for="true">七股併一股填 7。不滿 7 股的零頭，發行機構會折成現金發還，系統不算這筆錢；收到時可以記成現金異動。</p>
 
 			<div class="form-actions">
 				<button type="submit" class="btn btn-primary" data-busy-text="儲存中…">儲存</button>

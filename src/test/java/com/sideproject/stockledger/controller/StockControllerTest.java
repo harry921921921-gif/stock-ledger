@@ -234,6 +234,157 @@ class StockControllerTest {
 		mvc.perform(get("/stocks")).andExpect(content().string(containsString(">1,720<")));
 	}
 
+	/** 最近的配息就地改成實際金額（DR-092）：表格、狀態標籤、存好後標「實際 · 照存摺」、可以改回。 */
+	@Test
+	@WithUserDetails(value = "sc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void dividendActualAmountInPlace() throws Exception {
+		buy();
+		MockHttpSession session = new MockHttpSession();
+		String form = mvc.perform(get("/stocks/dividends/new").session(session).param("code", "0056")
+				.param("amount", "1720").param("nhi", "0")).andReturn().getResponse().getContentAsString();
+		mvc.perform(post("/stocks/dividends/new").session(session).with(csrf()).param("formToken", token(form))
+				.param("stockCode", "0056").param("date", today.toString())
+				.param("accountId", settlement.toString()).param("amount", "1720").param("nhi", "0"));
+		Long id = jdbc.queryForObject("SELECT id FROM cash_movement WHERE type = 'DIVIDEND'", Long.class);
+
+		mvc.perform(get("/stocks"))
+			.andExpect(content().string(containsString("最近的配息")))
+			.andExpect(content().string(containsString("存成實際金額")));
+
+		mvc.perform(post("/stocks/dividends/" + id + "/actual").with(csrf()).param("amount", "1,721")
+				.param("basis", "PASSBOOK"))
+			.andExpect(redirectedUrl("/stocks#dividend-" + id));
+		mvc.perform(get("/stocks"))
+			.andExpect(content().string(containsString("實際 · 照存摺")))
+			.andExpect(content().string(containsString(">1,721<")));
+
+		mvc.perform(post("/stocks/dividends/" + id + "/actual").with(csrf()).param("amount", "abc")
+				.param("basis", "PASSBOOK"))
+			.andExpect(flash().attribute("message", "實際入帳金額要是正整數"));
+	}
+
+	/** 交易的手續費就地改成實際金額（DR-092 第 2 階段）：展開按鈕與表單列、存好後標「實際 · 照券商對帳單」、可以改回。 */
+	@Test
+	@WithUserDetails(value = "sc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void tradeFeeActualAmountInPlace() throws Exception {
+		buy();
+		Long id = jdbc.queryForObject("SELECT MAX(id) FROM trade WHERE type = 'BUY'", Long.class);
+		long fee = jdbc.queryForObject("SELECT fee FROM trade WHERE id = ?", Long.class, id);
+
+		mvc.perform(get("/stocks"))
+			.andExpect(content().string(containsString("aria-controls=\"trade-edit-" + id + "\"")))
+			.andExpect(content().string(containsString("id=\"trade-edit-" + id + "\" hidden")))
+			.andExpect(content().string(containsString("系統算 " + fee)));
+
+		mvc.perform(post("/stocks/trades/" + id + "/actual").with(csrf()).param("fee", String.valueOf(fee - 1))
+				.param("basis", "STATEMENT"))
+			.andExpect(redirectedUrl("/stocks#trade-" + id));
+		mvc.perform(get("/stocks"))
+			.andExpect(content().string(containsString("實際 · 照券商對帳單")))
+			.andExpect(content().string(containsString("差 −1")))
+			.andExpect(content().string(containsString("改回系統算的")));
+
+		mvc.perform(post("/stocks/trades/" + id + "/revert").with(csrf()))
+			.andExpect(redirectedUrl("/stocks#trade-" + id));
+		assertThat(jdbc.queryForObject("SELECT fee FROM trade WHERE id = ?", Long.class, id)).isEqualTo(fee);
+	}
+
+	/** 交易紀錄表格合併欄位（使用者 2026-12-18 選 A）：手續費＋證交稅併成「費用」、帳戶放股票下面，10 欄變 7 欄，展開列跟著跨 7 欄。 */
+	@Test
+	@WithUserDetails(value = "sc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void tradeTableCompactColumns() throws Exception {
+		buy();
+		Long id = jdbc.queryForObject("SELECT MAX(id) FROM trade WHERE type = 'BUY'", Long.class);
+
+		mvc.perform(get("/stocks"))
+			.andExpect(content().string(containsString("<th class=\"num\">費用</th>")))
+			.andExpect(content().string(not(containsString("<th class=\"num\">證交稅</th>"))))
+			.andExpect(content().string(not(containsString("<th>帳戶</th>"))))
+			.andExpect(content().string(containsString("id=\"trade-edit-" + id + "\" hidden")))
+			.andExpect(content().string(containsString("<td colspan=\"7\">")))
+			.andExpect(content().string(not(containsString("<td colspan=\"10\">"))));
+	}
+
+	/** 年化報酬率（DR-100）：今天才買顯示「未滿一年」；改成兩年前的期初持股就有數字，滑鼠停留提示期初起算日。 */
+	@Test
+	@WithUserDetails(value = "sc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void annualizedReturnShown() throws Exception {
+		Long id = buy();
+		Long stockId = jdbc.queryForObject("SELECT id FROM stock WHERE code = '0056'", Long.class);
+		jdbc.update("INSERT INTO stock_price (stock_id, trade_date, close_price) VALUES (?, ?, 60)", stockId, today);
+
+		mvc.perform(get("/stocks"))
+			.andExpect(content().string(containsString("年化：未滿一年")));
+
+		jdbc.update("UPDATE trade SET type = 'OPENING', trade_date = ?, account_id = NULL, price = NULL, fee = NULL WHERE id = ?",
+				today.minusDays(730), id);
+		mvc.perform(get("/stocks"))
+			.andExpect(content().string(not(containsString("年化：未滿一年"))))
+			.andExpect(content().string(containsString("title=\"期初持股從 " + today.minusDays(730) + " 起算\"")));
+		// 總覽：引導完成後才會顯示（新帳號預設先走第一次使用引導）
+		jdbc.update("UPDATE app_user SET onboarding_step = 'DONE' WHERE username = 'sc-amy'");
+		mvc.perform(get("/"))
+			.andExpect(content().string(containsString("title=\"期初持股從 " + today.minusDays(730) + " 起算\"")));
+	}
+
+	/** 持股表格合併欄位（使用者 2026-12-18 選 A）：成本放收盤價下面、報酬率放帳面損益下面、含息報酬率放累計配息下面，11 欄變 8 欄。 */
+	@Test
+	@WithUserDetails(value = "sc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void holdingsTableCompactColumns() throws Exception {
+		buy();
+
+		mvc.perform(get("/stocks"))
+			.andExpect(content().string(containsString("<th class=\"num\">收盤價</th><th class=\"num\">市值</th><th class=\"num\">帳面損益</th><th class=\"num\">累計配息</th>")))
+			.andExpect(content().string(not(containsString("<th class=\"num\">平均成本</th>"))))
+			.andExpect(content().string(not(containsString("<th class=\"num\">含息報酬率</th>"))))
+			.andExpect(content().string(containsString("成本 ")))
+			.andExpect(content().string(containsString("含息 ")))
+			.andExpect(content().string(not(containsString("<td colspan=\"11\">"))));
+	}
+
+	/** 持股股數對帳（DR-092 第 4 階段）：一樣、少記（列出漏記的配股）、打錯字；不寫任何東西。 */
+	@Test
+	@WithUserDetails(value = "sc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void sharesCheck() throws Exception {
+		buy();
+		jdbc.update("UPDATE trade SET trade_date = ?", today.minusDays(30));
+		Long stockId = jdbc.queryForObject("SELECT id FROM stock WHERE code = '0056'", Long.class);
+		jdbc.update("INSERT INTO dividend (stock_id, ex_date, cash_per_share, stock_ratio, updated_at) VALUES (?, ?, 1, 0.05, NOW())",
+				stockId, today.minusDays(10));
+		int trades = jdbc.queryForObject("SELECT COUNT(*) FROM trade", Integer.class);
+
+		mvc.perform(get("/stocks"))
+			.andExpect(content().string(containsString("id=\"shares-check-" + stockId + "\" hidden")));
+		mvc.perform(get("/stocks").param("check", "0056").param("brokerShares", "1,000"))
+			.andExpect(content().string(containsString("帳上和券商都是 1,000 股")));
+		mvc.perform(get("/stocks").param("check", "0056").param("brokerShares", "1050"))
+			.andExpect(content().string(not(containsString("id=\"shares-check-" + stockId + "\" hidden"))))
+			.andExpect(content().string(containsString("帳上少記 50 股")))
+			.andExpect(content().string(containsString(today.minusDays(10) + " 除權有配股（每股 0.05）")))
+			.andExpect(content().string(containsString("type=STOCK_DIVIDEND&amp;code=0056")));
+		mvc.perform(get("/stocks").param("check", "0056").param("brokerShares", "abc"))
+			.andExpect(content().string(containsString("請填券商庫存股數")));
+
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade", Integer.class)).isEqualTo(trades);
+	}
+
+	/** 預估年配息改成展開式（DR-093）：格子只有數字和 ▸，展開列（預設收起）有下次配息、次數來源、最近除息。 */
+	@Test
+	@WithUserDetails(value = "sc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void dividendOutlookRow() throws Exception {
+		buy();
+		Long stockId = jdbc.queryForObject("SELECT id FROM stock WHERE code = '0056'", Long.class);
+		jdbc.update("INSERT INTO dividend (stock_id, ex_date, cash_per_share, pay_date, updated_at) VALUES (?, ?, 1.72, ?, NOW())",
+				stockId, today.plusDays(5), today.plusDays(25));
+		mvc.perform(get("/stocks"))
+			.andExpect(content().string(containsString("aria-controls=\"dividend-outlook-" + stockId + "\"")))
+			.andExpect(content().string(containsString("id=\"dividend-outlook-" + stockId + "\" hidden")))
+			.andExpect(content().string(containsString("下次配息")))
+			.andExpect(content().string(containsString(today.plusDays(25) + " · 約 ")))
+			// 共用設定裡 0056 已經手動設了年配息次數
+			.andExpect(content().string(containsString("手動設定")));
+	}
+
 	/** 年配息次數是共用資料：一般使用者看不到設定表單，直接送也會被擋（403）。 */
 	@Test
 	@WithUserDetails(value = "sc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
@@ -335,6 +486,79 @@ class StockControllerTest {
 			.andExpect(content().string(containsString("一股變成幾股")));
 		mvc.perform(get("/stocks/trades/new"))
 			.andExpect(content().string(org.hamcrest.Matchers.not(containsString("value=\"SPLIT\""))));
+	}
+
+	/** 用表單記反分割（DR-105）：成功訊息寫出前後股數。 */
+	@Test
+	@WithUserDetails(value = "sc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void postReverseSplit_redirectsWithMessage() throws Exception {
+		jdbc.update("INSERT INTO stock (code, name, kind, dividends_per_year, updated_at) VALUES ('00632R', "
+				+ "'元大台灣50反1', 'ETF', 1, NOW())");
+		jdbc.update("INSERT INTO trade (user_id, type, trade_date, stock_id, shares, amount, created_at) "
+				+ "SELECT ?, 'OPENING', ?, id, 7000, 22960, NOW() FROM stock WHERE code = '00632R'", amyId,
+				today.minusDays(10));
+		MockHttpSession session = new MockHttpSession();
+		String form = mvc.perform(get("/stocks/split").session(session)).andReturn().getResponse()
+			.getContentAsString();
+		assertThat(form).contains("反分割");
+
+		mvc.perform(post("/stocks/split").session(session).with(csrf()).param("formToken", token(form))
+				.param("date", today.minusDays(2).toString()).param("stockCode", "00632R").param("ratio", "7")
+				.param("reverse", "true"))
+			.andExpect(redirectedUrl("/stocks"))
+			.andExpect(flash().attribute("message",
+					"已記錄反分割：00632R 7 股併一股（7,000 股變 1,000 股）"));
+	}
+
+	/** 從減資提醒點進來（DR-105）：表單帶好代號與日期，有退款帳戶的選單。 */
+	@Test
+	@WithUserDetails(value = "sc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void getReductionForm_prefillsCodeAndDate() throws Exception {
+		mvc.perform(get("/stocks/reduction").param("code", "2371").param("date", "2025-06-23"))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString("value=\"2371\"")))
+			.andExpect(content().string(containsString("value=\"2025-06-23\"")))
+			.andExpect(content().string(containsString("玉山交割戶")));
+	}
+
+	/** 用表單記減資（DR-105）：成功訊息寫出前後股數、退款與帳戶。 */
+	@Test
+	@WithUserDetails(value = "sc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void postReduction_redirectsWithMessage() throws Exception {
+		jdbc.update("INSERT INTO stock (code, name, kind, dividends_per_year, updated_at) VALUES ('2371', '大同', "
+				+ "'STOCK', 1, NOW())");
+		jdbc.update("INSERT INTO trade (user_id, type, trade_date, stock_id, shares, amount, created_at) "
+				+ "SELECT ?, 'OPENING', ?, id, 1000, 40150, NOW() FROM stock WHERE code = '2371'", amyId,
+				today.minusDays(10));
+		MockHttpSession session = new MockHttpSession();
+		String form = mvc.perform(get("/stocks/reduction").session(session)).andReturn().getResponse()
+			.getContentAsString();
+
+		mvc.perform(post("/stocks/reduction").session(session).with(csrf()).param("formToken", token(form))
+				.param("date", today.minusDays(2).toString()).param("stockCode", "2371").param("perThousand", "700")
+				.param("refundPerShare", "3").param("accountId", settlement.toString()))
+			.andExpect(redirectedUrl("/stocks"))
+			.andExpect(flash().attribute("message", "已記錄 2371 減資：1,000 股變 700 股，退款 3,000 元進玉山交割戶"));
+	}
+
+	/** 減資提醒按「我已處理」（DR-105）：記下來、回總覽。 */
+	@Test
+	@WithUserDetails(value = "sc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void dismissReductionAlert_redirectsHome() throws Exception {
+		jdbc.update("INSERT INTO price_adjustment_event (stock_id, event_date, kind, pre_close, ref_price, source, "
+				+ "fetched_at) SELECT id, ?, 'REDUCTION', 40.15, 41.73, 'TWSE_REDUCTION', NOW() FROM stock "
+				+ "WHERE code = '0056'", today.minusDays(3));
+		Long eventId = jdbc.queryForObject("SELECT id FROM price_adjustment_event", Long.class);
+		try {
+			mvc.perform(post("/stocks/reduction-alerts/dismiss").with(csrf()).param("eventId", eventId.toString()))
+				.andExpect(redirectedUrl("/"));
+			assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM reduction_alert_dismissal WHERE user_id = ?",
+					Integer.class, amyId)).isOne();
+		}
+		finally {
+			jdbc.update("DELETE FROM reduction_alert_dismissal");
+			jdbc.update("DELETE FROM price_adjustment_event");
+		}
 	}
 
 	/** 從分割提醒點進來（DR-072）：表單帶好代號與日期。 */

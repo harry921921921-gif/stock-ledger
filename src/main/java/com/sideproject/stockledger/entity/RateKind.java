@@ -28,6 +28,22 @@ public enum RateKind {
 	LOAN_MONTHLY_PAYMENT("每月扣款金額", Scope.LOAN, Unit.AMOUNT),
 	MAINTENANCE_WARN("維持率提醒線", Scope.LOAN, Unit.RATIO),
 	MAINTENANCE_CALL("維持率追繳線", Scope.LOAN, Unit.RATIO),
+	/** 追繳後要補回的維持率（DR-084）。 */
+	MAINTENANCE_TOPUP("補繳目標", Scope.LOAN, Unit.RATIO),
+	/** 新增質押時的預設門檻（DR-086）：沒填就用這裡，每筆借款仍可各自改。 */
+	PLEDGE_WARN_DEFAULT("質押預設提醒線", Scope.PERSONAL, Unit.RATIO),
+	PLEDGE_CALL_DEFAULT("質押預設追繳線", Scope.PERSONAL, Unit.RATIO),
+	PLEDGE_TOPUP_DEFAULT("質押預設補繳目標", Scope.PERSONAL, Unit.RATIO),
+	/** 輸入借款年利率時的上限（擋打錯字，DR-097）。 */
+	LOAN_RATE_MAX("借款年利率上限", Scope.PERSONAL, Unit.RATIO),
+	/** 提醒天數（spec 4.5-5、DR-087）：借款到期前幾天開始提醒（4.8a-5）。 */
+	LOAN_DUE_REMINDER_DAYS("借款到期提醒天數", Scope.PERSONAL, Unit.DAYS),
+	/** 現金帳戶超過幾天沒對帳要提醒（4.6-7）。 */
+	RECONCILE_REMINDER_DAYS("對帳提醒天數", Scope.PERSONAL, Unit.DAYS),
+	/** 除息後幾天內還沒記配息就提醒；預設故意放寬，抓晚發或晚記的配息。 */
+	DIVIDEND_REMINDER_DAYS("配息未入帳提醒天數", Scope.PERSONAL, Unit.DAYS),
+	/** 超過幾天沒匯出 CSV、沒演練還原就提醒（7.2）。 */
+	BACKUP_REMINDER_DAYS("匯出與還原演練提醒天數", Scope.PERSONAL, Unit.DAYS),
 	/** 一天跌多少以上提醒可能是分割（DR-072）；系統門檻，所有人共用、使用者不能改。 */
 	SPLIT_ALERT_DROP("分割提醒跌幅門檻", Scope.LEGAL, Unit.RATIO);
 
@@ -36,8 +52,9 @@ public enum RateKind {
 		LEGAL, PERSONAL, LOAN
 	}
 
+	/** RATIO 比率（畫面是百分比）、AMOUNT 金額（元）、DAYS 天數（整數天，DR-087）。 */
 	public enum Unit {
-		RATIO, AMOUNT
+		RATIO, AMOUNT, DAYS
 	}
 
 	private final String label;

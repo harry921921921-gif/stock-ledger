@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" xmlns:th="http://www.thymeleaf.org">
+<body>
+<!--/*
+  用實際金額取代系統算的數字（DR-092）：全站共用的狀態標籤與就地修改表單。
+  狀態三種：灰色「系統算」、綠色「實際 · 依據」、虛線「預估」（預估不用這個表單）。
+  數字、差額、標籤文字都由 Service 算好傳進來；這裡只顯示。
+  就地修改（第 2 階段）：數字那一列放 toggle 按鈕，下面接一列 detail-row（預設 hidden），整列展開表單，
+  和持股表的配息展開列同一種做法（app.js 的 .expand-toggle）。
+*/-->
+
+<!--/* 狀態標籤：confirmed 時綠色，否則灰色 */-->
+<span th:fragment="tag(confirmed, label)" class="amount-tag" th:classappend="${confirmed} ? 'amount-actual' : 'amount-system'"
+	th:text="${label}">系統算</span>
+
+<!--/* 短標籤（表格擠的地方）：顯示「實際」，完整的「實際 · 照券商對帳單」放在 title */-->
+<span th:fragment="shortTag(cell)" class="amount-tag" th:classappend="${cell.confirmed()} ? 'amount-actual' : 'amount-system'"
+	th:title="${cell.statusLabel()}" th:text="${cell.shortLabel()}">實際</span>
+
+<!--/* 展開按鈕：rowId＝下面 detail-row 的 id；what＝讀給螢幕閱讀器的「哪一筆」 */-->
+<button th:fragment="toggle(rowId, what)" type="button" class="btn-link expand-toggle actual-toggle"
+	aria-expanded="false" th:attr="aria-controls=${rowId},aria-label=|展開 ${what} 的實際金額表單|"
+	data-closed-text="對帳" data-open-text="收合">對帳</button>
+
+<!--/* 依據：三個按鈕＋其他（選其他才打字） */-->
+<fieldset th:fragment="basis" class="actual-basis">
+	<legend class="muted small">依據</legend>
+	<label class="chip"><input type="radio" name="basis" value="PASSBOOK" checked> 照存摺</label>
+	<label class="chip"><input type="radio" name="basis" value="STATEMENT"> 照券商對帳單</label>
+	<label class="chip"><input type="radio" name="basis" value="BANK_NOTICE"> 照銀行通知</label>
+	<label class="chip"><input type="radio" name="basis" value="OTHER"> 其他</label>
+	<input name="otherReason" type="text" maxlength="200" placeholder="選「其他」時寫原因" aria-label="其他原因">
+</fieldset>
+
+<!--/*
+  一個金額的就地表單（放在 detail-row 的 td 裡）。
+  action：存實際金額的網址；revertAction：改回系統算的網址（null＝不能改回）；current：目前記的金額；
+  system：系統算的（可為 null）；idPrefix：欄位 id 前綴；amountLabel：輸入框標題（實際入帳、實際扣款…）。
+*/-->
+<div th:fragment="panel(action, revertAction, current, system, idPrefix, amountLabel)" class="actual-panel">
+	<form method="post" th:action="${action}" class="actual-form">
+		<div class="actual-row">
+			<label th:for="|${idPrefix}-amount|" th:text="${amountLabel}">實際入帳</label>
+			<input th:id="|${idPrefix}-amount|" name="amount" type="text" inputmode="numeric" class="mono"
+				th:value="${current != null} ? ${current.stripTrailingZeros().toPlainString()} : ''" required>
+			<span class="muted small" th:if="${system != null}" th:text="|系統算 ${@money.plain(system)}|">系統算 1,733</span>
+		</div>
+		<fieldset th:replace="~{fragments/actual-amount :: basis}"></fieldset>
+		<div class="actual-actions">
+			<button type="submit" class="btn btn-primary">存成實際金額</button>
+		</div>
+	</form>
+	<form method="post" th:if="${revertAction != null}" th:action="${revertAction}" class="actual-revert">
+		<button type="submit" class="btn-link">改回系統算的</button>
+	</form>
+</div>
+</body>
+</html>

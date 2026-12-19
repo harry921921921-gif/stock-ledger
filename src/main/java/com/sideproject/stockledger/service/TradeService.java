@@ -6,6 +6,7 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -23,6 +24,9 @@ import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.sideproject.stockledger.calculator.CashFlowCalculator;
+import com.sideproject.stockledger.calculator.DividendScheduleCalculator;
+import com.sideproject.stockledger.calculator.DividendScheduleCalculator.ExDividend;
 import com.sideproject.stockledger.calculator.FeeCalculator;
 import com.sideproject.stockledger.calculator.LoanUsage;
 import com.sideproject.stockledger.calculator.MonthlyStockChange;
@@ -32,19 +36,29 @@ import com.sideproject.stockledger.calculator.PortfolioCalculator;
 import com.sideproject.stockledger.calculator.Position;
 import com.sideproject.stockledger.calculator.RealizedSale;
 import com.sideproject.stockledger.calculator.StockMetricsCalculator;
+import com.sideproject.stockledger.calculator.DividendIncome;
+import com.sideproject.stockledger.calculator.XirrCalculator;
+import com.sideproject.stockledger.calculator.NetWorthTrendCalculator;
 import com.sideproject.stockledger.calculator.TradeEvent;
+import com.sideproject.stockledger.dto.VoidResult;
+import com.sideproject.stockledger.dto.ActualCell;
 import com.sideproject.stockledger.dto.AllocationCut;
 import com.sideproject.stockledger.dto.AllocationLine;
 import com.sideproject.stockledger.dto.DividendForm;
+import com.sideproject.stockledger.dto.DividendOutlook;
+import com.sideproject.stockledger.dto.DividendRecordRow;
 import com.sideproject.stockledger.dto.DividendSuggestion;
 import com.sideproject.stockledger.dto.HoldingRow;
+import com.sideproject.stockledger.dto.AnnualizedReturn;
 import com.sideproject.stockledger.dto.LoanPurchaseLine;
 import com.sideproject.stockledger.dto.SaleRow;
 import com.sideproject.stockledger.dto.StocksView;
 import com.sideproject.stockledger.dto.TradeForm;
 import com.sideproject.stockledger.dto.TradeRow;
 import com.sideproject.stockledger.entity.CashAccount;
+import com.sideproject.stockledger.entity.ActualBasis;
 import com.sideproject.stockledger.entity.CashMovement;
+import com.sideproject.stockledger.entity.PledgeCollateral;
 import com.sideproject.stockledger.entity.CashMovementType;
 import com.sideproject.stockledger.entity.Dividend;
 import com.sideproject.stockledger.entity.Loan;
@@ -62,6 +76,7 @@ import com.sideproject.stockledger.repository.CashMovementRepository;
 import com.sideproject.stockledger.repository.DividendRepository;
 import com.sideproject.stockledger.repository.LoanRepository;
 import com.sideproject.stockledger.repository.SourceAllocationRepository;
+import com.sideproject.stockledger.repository.PledgeCollateralRepository;
 import com.sideproject.stockledger.repository.StockPriceRepository;
 import com.sideproject.stockledger.repository.StockRepository;
 import com.sideproject.stockledger.repository.TradeRepository;
@@ -81,8 +96,8 @@ public class TradeService {
 	private static final BigDecimal MAX_PRICE = new BigDecimal("1e8");
 	private static final long MAX_SHARES = 1_000_000_000_000L;
 	private static final int RECENT_SALES = 10;
-	/** 除息後多久內還沒記入帳就提醒（我的判斷：配息通常在除息後一個月內發放）。 */
-	private static final int SUGGEST_DAYS = 180;
+	/** 除息後多久內還沒記入帳就提醒：故意放寬，抓晚發或晚記的配息；資料庫查不到個人設定時的保底值（DR-087）。 */
+	private static final int DEFAULT_SUGGEST_DAYS = 180;
 
 	/** 個人費率沒設定時的預設（spec 第 5 節：最低手續費整股 20 元、零股 1 元；沒有折扣）。 */
 	private static final BigDecimal DEFAULT_DISCOUNT = BigDecimal.ONE;
@@ -109,14 +124,17 @@ public class TradeService {
 	private final PortfolioReader portfolioReader;
 	private final PledgeStatusService pledgeStatus;
 	private final AutoSplitRecordRepository autoSplitRecords;
+	private final PledgeCollateralRepository collaterals;
 
 	public TradeService(TradeRepository trades, TradeRevisionRepository revisions,
 			SourceAllocationRepository allocations, StockRepository stocks, StockPriceRepository prices,
 			DividendRepository dividends, CashAccountRepository accounts, CashMovementRepository movements,
 			CashMovementService cashMovements, LoanRepository loans,
 			RateSettingService rates, MoneyFormatter money, CurrentUser currentUser, Clock clock, PortfolioReader portfolioReader,
-			PledgeStatusService pledgeStatus, NoticeService noticeService, AutoSplitRecordRepository autoSplitRecords) {
+			PledgeStatusService pledgeStatus, NoticeService noticeService, AutoSplitRecordRepository autoSplitRecords,
+			PledgeCollateralRepository collaterals) {
 		this.autoSplitRecords = autoSplitRecords;
+		this.collaterals = collaterals;
 		this.noticeService = noticeService;
 		this.pledgeStatus = pledgeStatus;
 		this.portfolioReader = portfolioReader;
@@ -149,14 +167,23 @@ public class TradeService {
 		if (form.type() == TradeType.SPLIT) {
 			throw new TradeValidationException(SPLIT_ONLY);
 		}
+		if (form.type() == TradeType.REVERSE_SPLIT) {
+			throw new TradeValidationException("反分割請用「分割／反分割」記錄");
+		}
+		if (form.type() == TradeType.CAPITAL_REDUCTION) {
+			throw new TradeValidationException("減資請用「減資」記錄");
+		}
 		return save(form);
 	}
 
 	/** 股票分割只能從「股票分割」記（{@link StockSplitService}），擔保股數才會一起改（DR-058）。 */
 	static final String SPLIT_ONLY = "股票分割請用「股票分割」記錄";
 
-	/** 分割交易：只給 {@link StockSplitService} 用（同一個交易裡接著改擔保股數）。 */
-	Trade createSplit(TradeForm form) {
+	/**
+	 * 公司事件（分割、反分割、減資）：只給 {@link StockSplitService}、減資的 Service 用（同一個交易裡接著改擔保股數）。
+	 * 減資的 price 是每股退還現金、amount 是呼叫端算好的退款（DR-105）。
+	 */
+	Trade createCorporateAction(TradeForm form) {
 		return save(form);
 	}
 
@@ -166,7 +193,8 @@ public class TradeService {
 		Trade trade = trades.saveAndFlush(newTrade(userId, form.type(), p));
 		saveAllocations(trade, p.loanAllocations());
 		checkConsistency(trade, p.loanAllocations().keySet());
-		if (form.type() == TradeType.BUY || form.type() == TradeType.SELL) {
+		if (form.type() == TradeType.BUY || form.type() == TradeType.SELL
+				|| (form.type() == TradeType.CAPITAL_REDUCTION && trade.getAmount().signum() > 0)) {
 			movements.saveAndFlush(CashMovement.ofTrade(trade, cashType(trade.getType()), p.stock().getName(),
 					LocalDateTime.now(clock)));
 		}
@@ -197,7 +225,29 @@ public class TradeService {
 		if (form.type() == null) {
 			throw new TradeValidationException("請選擇交易類型");
 		}
-		return price(form.type(), form, null);
+		Priced p = price(form.type(), form, null);
+		checkNoLaterSplit(currentUser.id(), p.stock(), p.date(), null);
+		return p;
+	}
+
+	/**
+	 * 分割、反分割、減資存的是「增減的股數」（DR-058、DR-105），不是比例：在事件日以前新增、修改、作廢交易，事件不會
+	 * 跟著重算，持股和擔保股數就錯了。所以擋下來，請使用者先作廢那筆、改好交易再重新記（DR-088）。公司事件本身也一樣：
+	 * 後面還有公司事件時，不能在前面補記或作廢。同一天依 id 排序：比事件先記的交易（tradeId 較小）算在事件裡，也擋下；
+	 * 新記的（tradeId 是 null）排在事件之後，不受影響（code review 2026-12-19 I-4）。
+	 */
+	private void checkNoLaterSplit(Long userId, Stock stock, LocalDate date, Long tradeId) {
+		trades.findByUserIdAndVoidedFalse(userId).stream()
+			.filter(t -> t.getType().isCorporateAction() && t.getStockId().equals(stock.getId())
+					&& !t.getId().equals(tradeId)
+					&& (t.getTradeDate().isAfter(date)
+							|| (tradeId != null && t.getTradeDate().equals(date) && t.getId() > tradeId)))
+			.min(Comparator.comparing(Trade::getTradeDate))
+			.ifPresent(later -> {
+				String label = later.getType().label();
+				throw new TradeValidationException(stock.getCode() + " 在 " + later.getTradeDate() + " 有" + label + "，"
+						+ label + "以前的交易要先到股票頁作廢那筆" + label + "，記好或改好以後再重新記" + label);
+			});
 	}
 
 	private Trade newTrade(Long userId, TradeType type, Priced p) {
@@ -210,13 +260,19 @@ public class TradeService {
 	public Trade edit(Long id, TradeForm form, String reason) {
 		Long userId = currentUser.id();
 		Trade trade = findMineForEdit(id);
-		if (trade.getType() == TradeType.SPLIT) {
-			throw new TradeValidationException("分割不能修改；記錯了請作廢後重新記一筆");
+		if (trade.getType().isCorporateAction()) {
+			throw new TradeValidationException(trade.getType().label() + "不能修改；記錯了請作廢後重新記一筆");
 		}
 		Priced p = priceEdit(trade, form);
 		String clean = cleanReason(reason);
 		Map<String, String> before = snapshot(trade, allocationText(userId, trade.getId()));
+		boolean feesChanged = !sameAmount(p.fee(), trade.getFee()) || !sameAmount(p.tax(), trade.getTax())
+				|| !sameAmount(p.amount(), trade.getAmount());
 		trade.change(p.date(), p.accountId(), p.shares(), p.price(), p.fee(), p.tax(), p.amount());
+		if (feesChanged) {
+			// 對過的依據只對當時的金額成立；照對帳單改的會在 confirmTradeActual 再標回來（DR-092）
+			trade.clearActual();
+		}
 		trades.flush();
 		allocations.deleteForTrade(userId, trade.getId());
 		saveAllocations(trade, p.loanAllocations());
@@ -253,7 +309,10 @@ public class TradeService {
 				staleOrSubmitted(repriced, form.tax(), trade.getTax()),
 				trade.getType() == TradeType.SELL ? staleOrSubmitted(repriced, form.amount(), trade.getAmount()) : null,
 				form.allocations());
-		return price(trade.getType(), withStock, trade.getId());
+		Priced p = price(trade.getType(), withStock, trade.getId());
+		LocalDate earlier = p.date().isBefore(trade.getTradeDate()) ? p.date() : trade.getTradeDate();
+		checkNoLaterSplit(trade.getUserId(), stock, earlier, trade.getId());
+		return p;
 	}
 
 	/**
@@ -300,19 +359,56 @@ public class TradeService {
 		return t;
 	}
 
-	/** 作廢交易：連同自動記的現金異動一起作廢（不硬刪除）。 */
+	/**
+	 * 作廢交易：連同自動記的現金異動一起作廢（不硬刪除）。作廢反分割、減資時，記錄時縮小的擔保股數照
+	 * 「事件前持股 ÷ 事件後持股」乘回去（捨去，不會超過持股；DR-107），結果帶擔保前後給畫面提醒確認。
+	 */
 	@Transactional
-	public void voidTrade(Long id, String reason) {
+	public VoidResult voidTrade(Long id, String reason) {
 		Long userId = currentUser.id();
 		Trade trade = findMineForEdit(id);
+		checkNoLaterSplit(userId, stocks.findById(trade.getStockId()).orElseThrow(), trade.getTradeDate(), trade.getId());
 		String clean = cleanReason(reason);
 		revisions.save(TradeRevision.of(trade.getId(), userId, LocalDateTime.now(clock), TradeRevision.VOID, "voided",
 				"false", "true", clean));
+		VoidResult result = trade.getType() == TradeType.REVERSE_SPLIT || trade.getType() == TradeType.CAPITAL_REDUCTION
+				? restoreCollateral(userId, trade)
+				: VoidResult.NO_COLLATERAL;
 		trade.markVoided();
 		trades.flush();
 		movements.findByUserIdAndTradeIdAndVoidedFalse(userId, trade.getId())
 			.ifPresent(m -> cashMovements.voidForTrade(m.getId(), clean));
 		checkConsistency(trade, Set.of());
+		return result;
+	}
+
+	/**
+	 * 作廢反分割、減資前：事件前的持股（同一檔、比事件早，或同一天比事件先記的）與事件後的持股算出比例，
+	 * 擔保股數乘回去、無條件捨去。記錄時擔保是持股的一部分，乘回去也不會超過事件前的持股。
+	 */
+	private VoidResult restoreCollateral(Long userId, Trade event) {
+		List<PledgeCollateral> mine = collaterals.findByUserId(userId).stream()
+			.filter(c -> c.getStockId().equals(event.getStockId()))
+			.toList();
+		long before = mine.stream().mapToLong(PledgeCollateral::getShares).sum();
+		if (mine.isEmpty()) {
+			return VoidResult.NO_COLLATERAL;
+		}
+		long heldBefore = 0;
+		for (Trade t : trades.findByUserIdAndVoidedFalse(userId)) {
+			if (t.getStockId().equals(event.getStockId()) && (t.getTradeDate().isBefore(event.getTradeDate())
+					|| (t.getTradeDate().equals(event.getTradeDate()) && t.getId() < event.getId()))) {
+				heldBefore += t.getType().signedShares(t.getShares());
+			}
+		}
+		long heldAfter = heldBefore - event.getShares();
+		if (heldAfter <= 0) {
+			return new VoidResult(before, before);
+		}
+		for (PledgeCollateral c : mine) {
+			c.setShares(Math.multiplyExact(c.getShares(), heldBefore) / heldAfter);
+		}
+		return new VoidResult(before, mine.stream().mapToLong(PledgeCollateral::getShares).sum());
 	}
 
 	/** 配息入帳：記一筆「配息」現金異動（實際入帳金額與二代健保扣繳額）。 */
@@ -326,8 +422,13 @@ public class TradeService {
 		checkWhole(form.amount(), "實際入帳金額", true);
 		BigDecimal nhi = form.nhi() == null ? BigDecimal.ZERO : form.nhi();
 		checkWhole(nhi, "二代健保", false);
-		return movements.saveAndFlush(CashMovement.ofDividend(userId, form.date(), accountId, stock.getId(),
-				form.amount(), nhi, stock.getName(), LocalDateTime.now(clock)));
+		CashMovement m = CashMovement.ofDividend(userId, form.date(), accountId, stock.getId(), form.amount(), nhi,
+				stock.getName(), LocalDateTime.now(clock));
+		// 記的時候就填了和系統算不一樣的金額：表單寫「照存摺填實際入帳」，所以就是照存摺的實際金額（DR-092）
+		systemDividend(m, activeTradeEvents(userId), dividends.findByStockIdInOrderByExDateDesc(Set.of(stock.getId())))
+			.filter(system -> system.compareTo(form.amount()) != 0)
+			.ifPresent(system -> m.confirmActual(form.amount(), ActualBasis.PASSBOOK));
+		return movements.saveAndFlush(m);
 	}
 
 	/** 試算：依目前輸入算出手續費、證交稅、總成本或預估入帳（表單上的「試算」按鈕）。 */
@@ -384,6 +485,15 @@ public class TradeService {
 			.collect(Collectors.toMap(Loan::getId, Loan::getName));
 
 		Map<Long, Long> pledgedByStock = pledgeStatus.pledgedSharesByStock();
+		List<TradeEvent> events = activeTradeEvents(userId);
+		// 年化報酬率 XIRR 用的現金流（DR-100）：每一檔的交易與配息入帳
+		Map<Long, List<TradeEvent>> eventsByStock = events.stream().collect(Collectors.groupingBy(TradeEvent::stockId));
+		Map<Long, List<DividendIncome>> incomeByStock = movements
+			.findByUserIdAndTypeAndVoidedFalse(userId, CashMovementType.DIVIDEND)
+			.stream()
+			.filter(m -> m.getStockId() != null)
+			.map(m -> new DividendIncome(m.getMovementDate(), m.getStockId(), m.getAmount()))
+			.collect(Collectors.groupingBy(DividendIncome::stockId));
 		List<HoldingRow> holdings = new ArrayList<>();
 		BigDecimal marketValue = BigDecimal.ZERO;
 		BigDecimal pricedCost = BigDecimal.ZERO;
@@ -398,7 +508,10 @@ public class TradeService {
 			Stock stock = stockById.get(pos.stockId());
 			BigDecimal price = latest.get(pos.stockId());
 			BigDecimal mv = price == null ? null : StockMetricsCalculator.marketValue(pos.shares(), price);
-			BigDecimal annual = annualDividend(stock, notices.getOrDefault(pos.stockId(), List.of()), pos.shares());
+			List<Dividend> stockNotices = notices.getOrDefault(pos.stockId(), List.of());
+			DividendOutlook outlook = outlook(stock, stockNotices, events, today, pos.shares());
+			Integer times = outlook.manualTimes() ? outlook.manualSetting() : outlook.systemTimes();
+			BigDecimal annual = annualDividend(stockNotices, times, pos.shares());
 			cost = cost.add(pos.cost());
 			if (mv != null) {
 				marketValue = marketValue.add(mv);
@@ -413,9 +526,12 @@ public class TradeService {
 					mv == null ? null : StockMetricsCalculator.returnPercent(mv, pos.cost()).orElse(null),
 					mv == null ? null
 							: StockMetricsCalculator.totalReturnPercent(mv, pos.dividends(), pos.cost()).orElse(null),
-					whole(pos.dividends()), annual, stock.getDividendsPerYear(), sourcesLabel(pos, loanNames),
+					whole(pos.dividends()), annual, times, sourcesLabel(pos, loanNames),
 					pledgedByStock.getOrDefault(pos.stockId(), 0L),
-					stock.getMarket() == StockMarket.TPEX ? StockMarket.TPEX.label() : null));
+					stock.getMarket() == StockMarket.TPEX ? StockMarket.TPEX.label() : null, outlook,
+					mv == null ? AnnualizedReturn.UNAVAILABLE
+							: annualized(eventsByStock.getOrDefault(pos.stockId(), List.of()),
+									incomeByStock.getOrDefault(pos.stockId(), List.of()), mv, today)));
 		}
 		holdings.sort(Comparator.comparing((HoldingRow h) -> h.marketValue() == null ? h.cost() : h.marketValue())
 			.reversed());
@@ -424,7 +540,49 @@ public class TradeService {
 				StockMetricsCalculator.returnPercent(marketValue, pricedCost).orElse(null), whole(dividendTotal),
 				annualTotal, prices.findLatestTradeDate().orElse(null), stocks.count() == 0, holdings,
 				recentSales(all, portfolio, stockById), tradeRows(userId, all, stockById),
-				suggestions(userId, portfolio, today), currentUser.isAdmin(), noticeService.stockNotices());
+				suggestions(userId, portfolio, today), currentUser.isAdmin(), noticeService.stockNotices(),
+				totalAnnualized(portfolio, eventsByStock, incomeByStock, latest, today));
+	}
+
+	/** 一檔股票的年化報酬率（DR-100）。 */
+	private static AnnualizedReturn annualized(List<TradeEvent> events, List<DividendIncome> income,
+			BigDecimal marketValue, LocalDate today) {
+		XirrCalculator.Result r = XirrCalculator
+			.compute(XirrCalculator.investmentFlows(events, income, marketValue, today), today);
+		return new AnnualizedReturn(r.status(), r.percent(), openingSince(events));
+	}
+
+	/**
+	 * 股票整體的年化報酬率（DR-100）：所有股票（含已賣光的）的現金流合起來；
+	 * 目前持有但沒有股價的那一檔整檔不算（和報酬率只算有股價的成本同一個做法）。
+	 */
+	private static AnnualizedReturn totalAnnualized(Portfolio portfolio, Map<Long, List<TradeEvent>> eventsByStock,
+			Map<Long, List<DividendIncome>> incomeByStock, Map<Long, BigDecimal> latest, LocalDate today) {
+		List<XirrCalculator.Flow> flows = new ArrayList<>();
+		List<TradeEvent> included = new ArrayList<>();
+		for (Map.Entry<Long, List<TradeEvent>> e : eventsByStock.entrySet()) {
+			Position pos = portfolio.positions().get(e.getKey());
+			long shares = pos == null ? 0 : pos.shares();
+			BigDecimal price = latest.get(e.getKey());
+			if (shares > 0 && price == null) {
+				continue;
+			}
+			BigDecimal mv = shares > 0 ? StockMetricsCalculator.marketValue(shares, price) : BigDecimal.ZERO;
+			flows.addAll(XirrCalculator.investmentFlows(e.getValue(), incomeByStock.getOrDefault(e.getKey(), List.of()),
+					mv, today));
+			included.addAll(e.getValue());
+		}
+		XirrCalculator.Result r = XirrCalculator.compute(flows, today);
+		return new AnnualizedReturn(r.status(), r.percent(), openingSince(included));
+	}
+
+	/** 最早的期初持股日；沒有期初持股為 null。 */
+	private static LocalDate openingSince(List<TradeEvent> events) {
+		return events.stream()
+			.filter(e -> e.type() == TradeType.OPENING)
+			.map(TradeEvent::date)
+			.min(Comparator.naturalOrder())
+			.orElse(null);
 	}
 
 	public LocalDate today() {
@@ -447,7 +605,8 @@ public class TradeService {
 			accountId = findMyAccount(form.accountId()).getId();
 			// 買賣照真實日期記；早於帳戶初始現金餘額日期的不影響餘額（DR-047），所以不檢查帳戶起點
 		}
-		else if (form.accountId() != null && (type == TradeType.STOCK_DIVIDEND || type == TradeType.SPLIT)) {
+		else if (form.accountId() != null
+				&& (type == TradeType.STOCK_DIVIDEND || type == TradeType.SPLIT || type == TradeType.REVERSE_SPLIT)) {
 			throw new TradeValidationException(type.label() + "不用選帳戶");
 		}
 		Map<Long, BigDecimal> loanAllocations = allocationsOf(type, form.allocations());
@@ -479,7 +638,16 @@ public class TradeService {
 					throw new TradeValidationException("實際入帳金額要大於 0");
 				}
 			}
-			case STOCK_DIVIDEND, SPLIT -> amount = BigDecimal.ZERO;
+			case STOCK_DIVIDEND, SPLIT, REVERSE_SPLIT -> amount = BigDecimal.ZERO;
+			case CAPITAL_REDUCTION -> {
+				// 每股退還現金與退款由減資的 Service 算好（DR-105）；退款 0 就不留帳戶
+				price = form.price() == null || form.price().signum() < 0 ? null : form.price();
+				amount = form.amount() == null || form.amount().signum() < 0 ? null : form.amount();
+				if (price == null || amount == null) {
+					throw new TradeValidationException("每股退還現金要是 0 以上");
+				}
+				accountId = amount.signum() > 0 ? findMyAccount(form.accountId()).getId() : null;
+			}
 			default -> throw new TradeValidationException("請選擇交易類型");
 		}
 		BigDecimal loanTotal = loanAllocations.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -524,7 +692,10 @@ public class TradeService {
 		catch (IllegalArgumentException ex) {
 			throw new TradeValidationException(trade.getType() == TradeType.SELL ? OVERSOLD : "這樣之後的賣出會超過持有股數");
 		}
-		checkCollateral(portfolio, trade.getStockId());
+		// 反分割、減資會減少持股：擔保股數由呼叫端照比例縮小後再用 checkCollateralNow 檢查（DR-105）
+		if (trade.getType() != TradeType.REVERSE_SPLIT && trade.getType() != TradeType.CAPITAL_REDUCTION) {
+			checkCollateral(portfolio, trade.getStockId());
+		}
 		for (Long loanId : loanIds) {
 			BigDecimal undeployed = portfolio.loans().get(loanId).lowestUndeployed();
 			if (undeployed.signum() < 0) {
@@ -552,7 +723,7 @@ public class TradeService {
 			if (!t.getStockId().equals(stock.getId()) || t.getTradeDate().isAfter(date)) {
 				continue;
 			}
-			shares += t.getType() == TradeType.SELL ? -t.getShares() : t.getShares();
+			shares += t.getType().signedShares(t.getShares());
 		}
 		return new HeldOn(stock, shares);
 	}
@@ -805,6 +976,31 @@ public class TradeService {
 		return usage == null ? BigDecimal.ZERO : usage.lowestUndeployed();
 	}
 
+
+	/**
+	 * 總資產走勢圖（DR-091）：每一天的股票市值（含質押中的股票）。用那天以前最新的收盤價；完全沒有收盤價的那檔用成本。
+	 */
+	@Transactional(readOnly = true)
+	public Map<LocalDate, BigDecimal> stockValuesOn(List<LocalDate> days) {
+		List<TradeEvent> events = trades.findByUserIdAndVoidedFalse(currentUser.id()).stream()
+			.map(t -> new TradeEvent(t.getId(), t.getType(), t.getTradeDate(), t.getStockId(), t.getShares(),
+					t.getAmount(), Map.of()))
+			.toList();
+		Set<Long> ids = events.stream().map(TradeEvent::stockId).collect(Collectors.toSet());
+		Map<LocalDate, BigDecimal> out = new LinkedHashMap<>();
+		for (LocalDate day : days) {
+			Map<Long, BigDecimal> onDay = latestPrices(ids, day);
+			out.put(day, NetWorthTrendCalculator.stockValueOn(events, day, (id, d) -> Optional.ofNullable(onDay.get(id))));
+		}
+		return out;
+	}
+
+	/** 最早一筆沒作廢交易的日期（走勢圖從哪個月開始）。 */
+	@Transactional(readOnly = true)
+	public Optional<LocalDate> firstTradeDate() {
+		return trades.findByUserIdAndVoidedFalse(currentUser.id()).stream().map(Trade::getTradeDate)
+			.min(Comparator.naturalOrder());
+	}
 	private Map<Long, BigDecimal> latestPrices(Collection<Long> stockIds, LocalDate asOf) {
 		if (stockIds.isEmpty()) {
 			return Map.of();
@@ -814,15 +1010,45 @@ public class TradeService {
 	}
 
 	/** 預估年配息：最近一次有金額的現金股利 × 年配息次數 × 股數；缺資料為 null。 */
-	private static BigDecimal annualDividend(Stock stock, List<Dividend> notices, long shares) {
-		if (stock.getDividendsPerYear() == null) {
+	private static BigDecimal annualDividend(List<Dividend> notices, Integer times, long shares) {
+		if (times == null) {
 			return null;
 		}
 		return notices.stream()
 			.filter(d -> d.getCashPerShare() != null)
 			.findFirst()
-			.map(d -> StockMetricsCalculator.annualDividend(d.getCashPerShare(), stock.getDividendsPerYear(), shares))
+			.map(d -> StockMetricsCalculator.annualDividend(d.getCashPerShare(), times, shares))
 			.orElse(null);
+	}
+
+	/** 持股展開列最多列幾次最近除息。 */
+	static final int RECENT_EX_DIVIDENDS = 4;
+
+	/**
+	 * 預估年配息的展開列（DR-093）：系統數的年配息次數、手動設定、下次配息（已公告、還沒發放）與最近除息。
+	 * 下次配息的預估：已經除息用除息前一天的持股，還沒除息用今天的持股；扣二代健保（除息日當時的費率）。
+	 */
+	private DividendOutlook outlook(Stock stock, List<Dividend> notices, List<TradeEvent> events, LocalDate today,
+			long sharesNow) {
+		List<ExDividend> list = notices.stream()
+			.map(d -> new ExDividend(d.getExDate(), d.getCashPerShare(), d.getPayDate()))
+			.toList();
+		DividendOutlook.NextDividend next = DividendScheduleCalculator.nextPayment(list, today)
+			.map(x -> {
+				long shares = x.exDate().isAfter(today) ? sharesNow
+						: PortfolioCalculator.sharesOn(events, stock.getId(), x.exDate().minusDays(1));
+				return shares <= 0 ? null
+						: new DividendOutlook.NextDividend(x.payDate(), x.exDate(), x.cashPerShare(),
+								netDividend(x.exDate(), x.cashPerShare(), stockRatioOn(notices, x.exDate()),
+										stock.parValueForNhi(), shares));
+			})
+			.orElse(null);
+		List<DividendOutlook.RecentDividend> recent = DividendScheduleCalculator.recent(list, today, RECENT_EX_DIVIDENDS)
+			.stream()
+			.map(x -> new DividendOutlook.RecentDividend(x.exDate(), x.cashPerShare()))
+			.toList();
+		return new DividendOutlook(DividendScheduleCalculator.timesPerYear(list, today), stock.getDividendsPerYear(),
+				DividendScheduleCalculator.shortHistory(list, today), next, recent);
 	}
 
 	/** 「自有 40%、玉山質押 60%」：依各來源金額占持股成本的比例。 */
@@ -871,15 +1097,116 @@ public class TradeService {
 			.collect(Collectors.toMap(CashAccount::getId, CashAccount::getName));
 		return all.stream().map(t -> {
 			Stock stock = stockById.get(t.getStockId());
+			SystemFees system = t.actualEditable() ? systemFees(t, stock) : null;
 			return new TradeRow(t.getId(), t.getTradeDate(), t.getType().label(), stock.getCode(), stock.getName(),
 					t.getShares(), t.getPrice(), wholeOrNull(t.getFee()), wholeOrNull(t.getTax()), whole(t.getAmount()),
 					t.getAccountId() == null ? "—" : accountNames.getOrDefault(t.getAccountId(), "—"),
-					revised.contains(t.getId()) && !t.isVoided(), t.isVoided(), auto.contains(t.getId()));
+					revised.contains(t.getId()) && !t.isVoided(), t.isVoided(), auto.contains(t.getId()),
+					system == null ? null : actualCell(t, system), system == null ? null : system.fee(),
+					system == null ? null : system.tax(), t.getType().isCorporateAction());
 		}).toList();
 	}
 
+	// ---------- 用實際金額取代系統算的：交易的手續費、證交稅（DR-092 第 2 階段） ----------
+
+	/** 系統照交易日的費率算的手續費、證交稅（買進沒有證交稅，為 null）。 */
+	private record SystemFees(BigDecimal fee, BigDecimal tax) {
+
+		BigDecimal total() {
+			return tax == null ? fee : fee.add(tax);
+		}
+
+	}
+
+	private SystemFees systemFees(Trade t, Stock stock) {
+		BigDecimal tradeAmount = FeeCalculator.tradeAmount(t.getShares(), t.getPrice());
+		FeeCalculator.Rates r = feeRates(stock, t.getTradeDate());
+		return new SystemFees(FeeCalculator.fee(tradeAmount, t.getShares(), r),
+				t.getType() == TradeType.SELL ? FeeCalculator.tax(tradeAmount, r) : null);
+	}
+
+	/** 手續費＋證交稅的狀態：對過的「實際 · 依據」；沒對過、和系統算的一樣是「系統算」；其他是「還沒對過」。 */
+	private static ActualCell actualCell(Trade t, SystemFees system) {
+		BigDecimal recorded = t.getTax() == null ? t.getFee() : t.getFee().add(t.getTax());
+		BigDecimal difference = recorded.subtract(system.total());
+		boolean same = difference.signum() == 0;
+		boolean confirmed = t.getActualBasis() != null;
+		String label = confirmed ? "實際 · " + t.getActualBasis().label() : same ? "系統算" : "還沒對過";
+		return new ActualCell(system.total(), same ? null : difference, confirmed, label);
+	}
+
 	/**
-	 * 已經除息（最近 180 天）、除息前一天有持股、而且除息日以後還沒記這檔股票的配息 → 建議入帳金額與二代健保。
+	 * 照對帳單把手續費、證交稅（賣出還有實際入帳）改成實際金額：走一般修改的同一段（寫修改紀錄，原因＝依據；
+	 * 自動記的現金異動跟著改；資金來源不能超過總成本），再標「實際 · 依據」。別人的 → NotFoundException。
+	 * sellAmount：賣出的實際入帳，空白＝成交金額 − 手續費 − 證交稅；買進不用。
+	 */
+	@Transactional
+	public Trade confirmTradeActual(Long id, BigDecimal fee, BigDecimal tax, BigDecimal sellAmount, ActualBasis basis,
+			String otherReason) {
+		Trade trade = findMineActive(id);
+		if (!trade.actualEditable()) {
+			throw new TradeValidationException("只有買進、賣出可以改手續費、證交稅");
+		}
+		if (basis == null) {
+			throw new TradeValidationException("請選依據");
+		}
+		if (fee == null || (trade.getType() == TradeType.SELL && tax == null)) {
+			throw new TradeValidationException(trade.getType() == TradeType.SELL ? "請填手續費和證交稅" : "請填手續費");
+		}
+		String reason = basis.label();
+		if (basis == ActualBasis.OTHER) {
+			String text = cleanReason(otherReason);
+			if (text == null) {
+				throw new TradeValidationException("選「其他」要寫原因");
+			}
+			reason = basis.label() + "：" + text;
+		}
+		Trade edited = edit(id, withFees(trade, fee, tax, sellAmount), reason);
+		changeBasis(edited, basis, reason);
+		return edited;
+	}
+
+	/** 依據也寫修改紀錄（欄位 actualBasis）；金額改了的那次 edit 已經照 snapshot 寫過清掉依據的紀錄。 */
+	private void changeBasis(Trade trade, ActualBasis basis, String reason) {
+		ActualBasis old = trade.getActualBasis();
+		if (old == basis) {
+			return;
+		}
+		if (basis == null) {
+			trade.clearActual();
+		}
+		else {
+			trade.markActual(basis);
+		}
+		trades.flush();
+		revisions.save(TradeRevision.of(trade.getId(), trade.getUserId(), LocalDateTime.now(clock), TradeRevision.EDIT,
+				"actualBasis", old == null ? null : old.name(), basis == null ? null : basis.name(), reason));
+	}
+
+	/** 改回系統算的：手續費、證交稅、賣出入帳照當天費率重算，不再標「實際」。 */
+	@Transactional
+	public Trade revertTradeActual(Long id) {
+		Trade trade = findMineActive(id);
+		if (!trade.actualEditable()) {
+			throw new TradeValidationException("只有買進、賣出可以改手續費、證交稅");
+		}
+		Trade edited = edit(id, withFees(trade, null, null, null), REVERT_REASON);
+		changeBasis(edited, null, REVERT_REASON);
+		return edited;
+	}
+
+	private static final String REVERT_REASON = "改回系統算的";
+
+	/** 原本的交易內容，只換手續費、證交稅、賣出入帳（null＝照系統算的重算）。 */
+	private TradeForm withFees(Trade trade, BigDecimal fee, BigDecimal tax, BigDecimal sellAmount) {
+		TradeForm f = form(trade.getId());
+		return new TradeForm(f.type(), f.date(), f.stockCode(), f.accountId(), f.shares(), f.price(), fee,
+				trade.getType() == TradeType.SELL ? tax : null, trade.getType() == TradeType.SELL ? sellAmount : null,
+				f.allocations());
+	}
+
+	/**
+	 * 已經除息（最近 N 天，個人設定，預設 180）、除息前一天有持股、而且除息日以後還沒記這檔股票的配息 → 建議入帳金額與二代健保。
 	 */
 	private List<DividendSuggestion> suggestions(Long userId, Portfolio portfolio, LocalDate today) {
 		List<TradeEvent> events = trades.findByUserIdAndVoidedFalse(userId).stream()
@@ -893,31 +1220,322 @@ public class TradeService {
 		List<CashMovement> received = movements.findByUserIdAndTypeAndVoidedFalse(userId, CashMovementType.DIVIDEND);
 		Map<Long, Stock> stockById = stocks.findByIdIn(new ArrayList<>(stockIds)).stream()
 			.collect(Collectors.toMap(Stock::getId, s -> s));
+		int suggestDays = rates.reminderDays(RateKind.DIVIDEND_REMINDER_DAYS, DEFAULT_SUGGEST_DAYS);
 		List<DividendSuggestion> result = new ArrayList<>();
 		for (Dividend d : dividends.findByStockIdInOrderByExDateDesc(stockIds)) {
 			if (d.getCashPerShare() == null || d.getCashPerShare().signum() <= 0 || d.getExDate().isAfter(today)
-					|| d.getExDate().isBefore(today.minusDays(SUGGEST_DAYS))) {
+					|| d.getExDate().isBefore(today.minusDays(suggestDays))) {
 				continue;
 			}
 			long shares = PortfolioCalculator.sharesOn(events, d.getStockId(), d.getExDate().minusDays(1));
-			boolean recorded = received.stream()
-				.anyMatch(m -> d.getStockId().equals(m.getStockId()) && !m.getMovementDate().isBefore(d.getExDate()));
-			if (shares <= 0 || recorded) {
+			if (shares <= 0 || dividendRecorded(received, d)) {
 				continue;
 			}
 			BigDecimal gross = StockMetricsCalculator.cashDividend(shares, d.getCashPerShare());
-			// 二代健保依除息日當時的費率與門檻（股票股利的部分見問題清單）
-			BigDecimal rate = rates.findEffective(RateKind.NHI_SUPPLEMENT_RATE, d.getExDate()).orElse(BigDecimal.ZERO);
-			BigDecimal threshold = rates.findEffective(RateKind.NHI_SUPPLEMENT_THRESHOLD, d.getExDate())
-				.orElse(MAX_AMOUNT);
-			BigDecimal nhi = StockMetricsCalculator.nhi(gross, 0, rate, threshold);
 			Stock stock = stockById.get(d.getStockId());
+			// 二代健保依除息日當時的費率與門檻；同一次有配股的，配股照實際面額一起算（DR-097）
+			BigDecimal nhi = nhiOf(d.getExDate(), gross, d.getStockRatio(), stock.parValueForNhi(), shares);
 			result.add(new DividendSuggestion(stock.getCode(), stock.getName(), d.getExDate(), shares,
 					trim(d.getCashPerShare()), gross, nhi, gross.subtract(nhi)));
 		}
 		return result;
 	}
 
+	/** 現金流的預估：和已公告的發放日（或除息日）差在這幾天內，就當作同一次配息，不重複列（現金流設計文件 6.1）。 */
+	static final int SAME_DIVIDEND_DAYS = 45;
+
+	/** 現金流的預估：看過去這幾天的配息歷史。 */
+	static final int DIVIDEND_HISTORY_DAYS = 365;
+
+	/**
+	 * 現金流頁（現金流設計文件 6.1）：from 到 through 月底預計入帳的配息（扣二代健保）。
+	 * <ul>
+	 * <li>已公告：發放日在期間內。股數：還沒除息用今天的持股，已經除息用除息前一天的持股（除息後賣掉的照樣領）；
+	 * 已經記了入帳的不列（和「已除息、還沒記入帳的配息」同一個判斷）。</li>
+	 * <li>預估（今天有持股的才算）：過去一年的每一次配息往後推一年（發放日；沒有發放日用除息日那個月的 1 號，
+	 * 但不早於 from）。每一筆有發放日的公告擋掉離它最近的一筆預估（相差在 {@link #sameDividendWindow} 天內）。
+	 * 金額 ＝ 最近一次的每股現金股利 × 今天持股，二代健保照最近一次除息日的費率。</li>
+	 * </ul>
+	 */
+	@Transactional(readOnly = true)
+	public List<CashFlowCalculator.Line> dividendCashFlowLines(LocalDate from, YearMonth through) {
+		Long userId = currentUser.id();
+		LocalDate today = today();
+		LocalDate end = through.atEndOfMonth();
+		Map<Long, Long> held = portfolioOf(userId).positions().values().stream()
+			.filter(p -> p.shares() > 0)
+			.collect(Collectors.toMap(Position::stockId, Position::shares));
+		List<TradeEvent> events = activeTradeEvents(userId);
+		// 今天有持股的，加上以前有過交易的（除息後才賣掉的，已公告的配息照樣領）
+		Set<Long> stockIds = new HashSet<>(held.keySet());
+		events.forEach(t -> stockIds.add(t.stockId()));
+		if (stockIds.isEmpty()) {
+			return List.of();
+		}
+		List<CashMovement> received = movements.findByUserIdAndTypeAndVoidedFalse(userId, CashMovementType.DIVIDEND);
+		Map<Long, Stock> stockById = stocks.findByIdIn(new ArrayList<>(stockIds)).stream()
+			.collect(Collectors.toMap(Stock::getId, s -> s));
+		Map<Long, List<Dividend>> allByStock = dividends.findByStockIdInOrderByExDateDesc(stockIds).stream()
+			.collect(Collectors.groupingBy(Dividend::getStockId, LinkedHashMap::new, Collectors.toList()));
+		List<CashFlowCalculator.Line> lines = new ArrayList<>();
+		for (Map.Entry<Long, List<Dividend>> e : allByStock.entrySet()) {
+			Stock stock = stockById.get(e.getKey());
+			long sharesNow = held.getOrDefault(e.getKey(), 0L);
+			List<Dividend> all = e.getValue();
+			// 有現金股利的（新的在前）；配股比例另外從全部的除權息找
+			List<Dividend> notices = all.stream()
+				.filter(d -> d.getCashPerShare() != null && d.getCashPerShare().signum() > 0)
+				.toList();
+			if (notices.isEmpty()) {
+				continue;
+			}
+			// 已公告
+			for (Dividend d : notices) {
+				LocalDate pay = d.getPayDate();
+				if (pay == null || pay.isBefore(from) || pay.isAfter(end)) {
+					continue;
+				}
+				long shares = d.getExDate().isAfter(today) ? sharesNow
+						: PortfolioCalculator.sharesOn(events, d.getStockId(), d.getExDate().minusDays(1));
+				if (shares <= 0 || dividendRecorded(received, d)) {
+					continue;
+				}
+				lines.add(dividendLine(stock, pay, shares, d.getExDate(), d.getCashPerShare(), all, false));
+			}
+			if (sharesNow > 0) {
+				lines.addAll(estimatedDividends(stock, notices, all, sharesNow, from, through, today));
+			}
+		}
+		return lines;
+	}
+
+	/** 一筆預估：去年那次配息 source，推到今年的 date。 */
+	private record Projected(Dividend source, LocalDate date) {
+	}
+
+	/** 預估：最近一次（除息日最晚的）每股現金股利 × 今天持股；已經公告的那幾次不列。 */
+	private List<CashFlowCalculator.Line> estimatedDividends(Stock stock, List<Dividend> notices, List<Dividend> all,
+			long sharesNow, LocalDate from, YearMonth through, LocalDate today) {
+		LocalDate historyFrom = today.minusDays(DIVIDEND_HISTORY_DAYS);
+		List<Projected> candidates = new ArrayList<>();
+		for (Dividend d : notices) {
+			LocalDate past = d.getPayDate() != null ? d.getPayDate() : d.getExDate();
+			if (past.isAfter(today) || past.isBefore(historyFrom)) {
+				continue;
+			}
+			LocalDate projected = d.getPayDate() != null ? d.getPayDate().plusYears(1)
+					: YearMonth.from(d.getExDate().plusYears(1)).atDay(1);
+			YearMonth month = YearMonth.from(projected);
+			if (month.isBefore(YearMonth.from(from)) || month.isAfter(through)
+					|| (d.getPayDate() != null && projected.isBefore(from))) {
+				continue;
+			}
+			candidates.add(new Projected(d, projected.isBefore(from) ? from : projected));
+		}
+		// 每一筆有發放日的公告，擋掉離它最近、還沒被擋的一筆預估
+		int window = sameDividendWindow(stock, all, today);
+		Set<Projected> suppressed = new HashSet<>();
+		for (Dividend n : notices) {
+			if (n.getPayDate() == null) {
+				continue;
+			}
+			candidates.stream()
+				.filter(c -> c.source() != n && !suppressed.contains(c))
+				.map(c -> Map.entry(c, distance(n, c, window)))
+				.filter(x -> x.getValue() >= 0)
+				.min(Comparator.comparingLong(Map.Entry::getValue))
+				.ifPresent(x -> suppressed.add(x.getKey()));
+		}
+		Dividend latest = notices.get(0);
+		return candidates.stream()
+			.filter(c -> !suppressed.contains(c))
+			.map(c -> dividendLine(stock, c.date(), sharesNow, latest.getExDate(), latest.getCashPerShare(), all, true))
+			.toList();
+	}
+
+	/**
+	 * 「同一次配息」的天數：min(45, 365 ÷ (2 × 年配息次數))，月配息約 15 天，下個月的預估才不會被這個月的公告擋掉。
+	 * 年配息次數用股票頁手動設定的，沒設定用過去一年實際除息的次數；都沒有用 45。
+	 */
+	private static int sameDividendWindow(Stock stock, List<Dividend> all, LocalDate today) {
+		Integer times = stock.getDividendsPerYear();
+		if (times == null) {
+			times = DividendScheduleCalculator.timesPerYear(all.stream()
+				.map(d -> new ExDividend(d.getExDate(), d.getCashPerShare(), d.getPayDate()))
+				.toList(), today);
+		}
+		if (times == null || times <= 0) {
+			return SAME_DIVIDEND_DAYS;
+		}
+		return Math.min(SAME_DIVIDEND_DAYS, DIVIDEND_HISTORY_DAYS / (2 * times));
+	}
+
+	/**
+	 * 公告 n 和預估 c 相差幾天：發放日和推算的日子、或除息日和去年除息日一年後，取在 window 天內的較小者；
+	 * 都超過 window 回傳 −1（不是同一次配息）。
+	 */
+	private static long distance(Dividend n, Projected c, int window) {
+		LocalDate projectedPay = c.source().getPayDate() != null ? c.source().getPayDate().plusYears(1) : null;
+		long best = -1;
+		if (projectedPay != null) {
+			long pay = Math.abs(ChronoUnit.DAYS.between(n.getPayDate(), projectedPay));
+			if (pay <= window) {
+				best = pay;
+			}
+		}
+		long ex = Math.abs(ChronoUnit.DAYS.between(n.getExDate(), c.source().getExDate().plusYears(1)));
+		if (ex <= window && (best < 0 || ex < best)) {
+			best = ex;
+		}
+		return best;
+	}
+
+	/** 這次除息已經記了入帳：這檔股票有入帳日在除息日以後（含）的配息（配息建議、現金流共用）。 */
+	private static boolean dividendRecorded(List<CashMovement> received, Dividend d) {
+		return received.stream()
+			.anyMatch(m -> d.getStockId().equals(m.getStockId()) && !m.getMovementDate().isBefore(d.getExDate()));
+	}
+
+	/** 一筆配息：應領 − 二代健保（除息日當時的費率，同一次配股照實際面額，DR-097）。 */
+	private CashFlowCalculator.Line dividendLine(Stock stock, LocalDate date, long shares, LocalDate exDate,
+			BigDecimal cashPerShare, List<Dividend> notices, boolean estimate) {
+		BigDecimal amount = netDividend(exDate, cashPerShare, stockRatioOn(notices, exDate), stock.parValueForNhi(),
+				shares);
+		return new CashFlowCalculator.Line(date, CashFlowCalculator.Category.DIVIDEND, amount, null, estimate,
+				stock.getCode() + " 配息 · " + money.plain(BigDecimal.valueOf(shares)) + " 股 × "
+						+ trim(cashPerShare).toPlainString());
+	}
+
+
+	// ---------- 用實際金額取代系統算的：配息（DR-092 第 1 階段） ----------
+
+	/** 股票頁「最近的配息」最多幾筆。 */
+	static final int RECENT_DIVIDENDS = 10;
+
+	/**
+	 * 最近的配息（新的在前）：記的金額和系統算的並列。系統算的＝入帳日以前（含）最近一次除息的應領 − 二代健保，
+	 * 股數用除息前一天的持股，費率用除息日當時的（和「已除息、還沒記入帳的配息」同一套算法）。
+	 */
+	@Transactional(readOnly = true)
+	public List<DividendRecordRow> dividendRecords() {
+		Long userId = currentUser.id();
+		List<CashMovement> received = movements.findByUserIdAndTypeAndVoidedFalse(userId, CashMovementType.DIVIDEND)
+			.stream()
+			.sorted(Comparator.comparing(CashMovement::getMovementDate).thenComparing(CashMovement::getId).reversed())
+			.limit(RECENT_DIVIDENDS)
+			.toList();
+		if (received.isEmpty()) {
+			return List.of();
+		}
+		List<TradeEvent> events = activeTradeEvents(userId);
+		Set<Long> stockIds = received.stream().map(CashMovement::getStockId).collect(Collectors.toSet());
+		Map<Long, Stock> stockById = stocks.findByIdIn(new ArrayList<>(stockIds)).stream()
+			.collect(Collectors.toMap(Stock::getId, s -> s));
+		List<Dividend> notices = dividends.findByStockIdInOrderByExDateDesc(stockIds);
+		List<DividendRecordRow> rows = new ArrayList<>();
+		for (CashMovement m : received) {
+			BigDecimal system = systemDividend(m, events, notices).orElse(null);
+			Stock stock = stockById.get(m.getStockId());
+			boolean confirmed = m.getActualBasis() != null;
+			// 和全部異動頁同一套（ActualAmountService.cell）：沒對過、和系統算的不一樣（以前用一般修改改過）是「還沒對過」
+			boolean same = system != null && m.getAmount().compareTo(system) == 0;
+			String status = confirmed ? "實際 · " + m.getActualBasis().label() : same ? "系統算" : "還沒對過";
+			rows.add(new DividendRecordRow(m.getId(), m.getMovementDate(), stock.getCode() + " " + stock.getName(),
+					m.getAmount(), system, system == null ? null : m.getAmount().subtract(system), confirmed, status));
+		}
+		return rows;
+	}
+
+	/**
+	 * 好幾筆配息的系統算金額（全部異動頁用，DR-092 第 2 階段）：key＝現金異動 id，找不到除息資料的不在結果裡。
+	 * 算法和 {@link #dividendRecords} 一樣；傳進來的必須是登入者的紀錄。
+	 */
+	@Transactional(readOnly = true)
+	public Map<Long, BigDecimal> systemDividends(Collection<CashMovement> received) {
+		List<CashMovement> list = received.stream()
+			.filter(m -> m.getType() == CashMovementType.DIVIDEND && m.getStockId() != null)
+			.toList();
+		if (list.isEmpty()) {
+			return Map.of();
+		}
+		List<TradeEvent> events = activeTradeEvents(currentUser.id());
+		Set<Long> stockIds = list.stream().map(CashMovement::getStockId).collect(Collectors.toSet());
+		List<Dividend> notices = dividends.findByStockIdInOrderByExDateDesc(stockIds);
+		Map<Long, BigDecimal> result = new HashMap<>();
+		for (CashMovement m : list) {
+			systemDividend(m, events, notices).ifPresent(v -> result.put(m.getId(), v));
+		}
+		return result;
+	}
+
+	/** 把一筆配息改成實際金額（DR-092）：別人的 → NotFoundException。 */
+	@Transactional
+	public CashMovement confirmDividend(Long movementId, BigDecimal amount, ActualBasis basis, String otherReason) {
+		return cashMovements.confirmActual(movementId, amount, basis, otherReason);
+	}
+
+	/** 改回系統算的（DR-092）；找不到除息資料時沒有系統算的金額，不能改回。 */
+	@Transactional
+	public CashMovement revertDividend(Long movementId) {
+		Long userId = currentUser.id();
+		CashMovement m = movements.findByIdAndUserId(movementId, userId)
+			.orElseThrow(() -> new NotFoundException("找不到這筆異動"));
+		BigDecimal system = systemDividend(m, activeTradeEvents(userId),
+				m.getStockId() == null ? List.of() : dividends.findByStockIdInOrderByExDateDesc(Set.of(m.getStockId())))
+			.orElseThrow(() -> new TradeValidationException("找不到這筆配息的除息資料，沒有系統算的金額可以改回"));
+		return cashMovements.revertActual(movementId, system);
+	}
+
+	/** 系統算的入帳金額：入帳日以前（含）最近一次有現金股利的除息；除息前一天沒有持股或找不到除息時為空。 */
+	private Optional<BigDecimal> systemDividend(CashMovement m, List<TradeEvent> events, List<Dividend> notices) {
+		return notices.stream()
+			.filter(d -> d.getStockId().equals(m.getStockId()) && d.getCashPerShare() != null
+					&& d.getCashPerShare().signum() > 0 && !d.getExDate().isAfter(m.getMovementDate()))
+			.max(Comparator.comparing(Dividend::getExDate))
+			.flatMap(d -> {
+				long shares = PortfolioCalculator.sharesOn(events, d.getStockId(), d.getExDate().minusDays(1));
+				return shares <= 0 ? Optional.empty() : Optional.of(netDividend(d, shares));
+			});
+	}
+
+	/** 應領 − 二代健保（除息日當時的費率與門檻）。 */
+	private BigDecimal netDividend(Dividend d, long shares) {
+		BigDecimal par = stocks.findById(d.getStockId()).map(Stock::parValueForNhi).orElse(Stock.DEFAULT_PAR_VALUE);
+		return netDividend(d.getExDate(), d.getCashPerShare(), d.getStockRatio(), par, shares);
+	}
+
+	private BigDecimal netDividend(LocalDate exDate, BigDecimal cashPerShare, BigDecimal stockRatio, BigDecimal parValue,
+			long shares) {
+		BigDecimal gross = StockMetricsCalculator.cashDividend(shares, cashPerShare);
+		return gross.subtract(nhiOf(exDate, gross, stockRatio, parValue, shares));
+	}
+
+	/**
+	 * 一次股利的二代健保：現金 ＋ 同一次配股的股數 × 實際面額（DR-097），除息日當時的費率與門檻。
+	 * 從現金股利扣；只配股、沒有現金的那次不會有入帳，這裡不處理。
+	 */
+	private BigDecimal nhiOf(LocalDate exDate, BigDecimal gross, BigDecimal stockRatio, BigDecimal parValue, long shares) {
+		BigDecimal rate = rates.findEffective(RateKind.NHI_SUPPLEMENT_RATE, exDate).orElse(BigDecimal.ZERO);
+		BigDecimal threshold = rates.findEffective(RateKind.NHI_SUPPLEMENT_THRESHOLD, exDate).orElse(MAX_AMOUNT);
+		return StockMetricsCalculator.nhi(gross, StockMetricsCalculator.stockDividendShares(shares, stockRatio), parValue,
+				rate, threshold);
+	}
+
+	/** 同一天除權的每股配股（沒有就 null）。 */
+	private static BigDecimal stockRatioOn(List<Dividend> notices, LocalDate exDate) {
+		return notices.stream()
+			.filter(d -> d.getExDate().equals(exDate) && d.getStockRatio() != null)
+			.map(Dividend::getStockRatio)
+			.findFirst()
+			.orElse(null);
+	}
+
+	private List<TradeEvent> activeTradeEvents(Long userId) {
+		return trades.findByUserIdAndVoidedFalse(userId).stream()
+			.map(t -> new TradeEvent(t.getId(), t.getType(), t.getTradeDate(), t.getStockId(), t.getShares(),
+					t.getAmount(), Map.of()))
+			.toList();
+	}
 	// ---------- 檢查 ----------
 
 	private Map<Long, BigDecimal> allocationsOf(TradeType type, List<AllocationLine> lines) {
@@ -1031,7 +1649,11 @@ public class TradeService {
 	}
 
 	private static CashMovementType cashType(TradeType type) {
-		return type == TradeType.BUY ? CashMovementType.STOCK_BUY : CashMovementType.STOCK_SELL;
+		return switch (type) {
+			case BUY -> CashMovementType.STOCK_BUY;
+			case CAPITAL_REDUCTION -> CashMovementType.STOCK_REDUCTION;
+			default -> CashMovementType.STOCK_SELL;
+		};
 	}
 
 	private Map<String, String> snapshot(Trade t, String allocationText) {
@@ -1044,6 +1666,7 @@ public class TradeService {
 		values.put("tax", plain(t.getTax()));
 		values.put("amount", plain(t.getAmount()));
 		values.put("allocation", allocationText);
+		values.put("actualBasis", t.getActualBasis() == null ? null : t.getActualBasis().name());
 		return values;
 	}
 

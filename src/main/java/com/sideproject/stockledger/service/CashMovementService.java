@@ -23,6 +23,7 @@ import com.sideproject.stockledger.dto.CashMovementForm;
 import com.sideproject.stockledger.dto.LoanMovementForm;
 import com.sideproject.stockledger.dto.OpeningForm;
 import com.sideproject.stockledger.dto.ReconcileForm;
+import com.sideproject.stockledger.entity.ActualBasis;
 import com.sideproject.stockledger.entity.CashAccount;
 import com.sideproject.stockledger.entity.CashMovement;
 import com.sideproject.stockledger.entity.CashMovementRevision;
@@ -183,6 +184,52 @@ public class CashMovementService {
 		return flush(m);
 	}
 
+
+	/**
+	 * 用實際金額取代系統算的（DR-092）：改金額、記下依據，寫修改紀錄（原因＝依據；選「其他」時是「其他：原因」）。
+	 * 配息、借款還本、借款利息（{@link CashMovement#actualEditable}）；由知道系統算的金額的 Service 呼叫。
+	 */
+	@Transactional
+	public CashMovement confirmActual(Long id, BigDecimal amount, ActualBasis basis, String otherReason) {
+		CashMovement m = findMineForEdit(id);
+		if (!m.actualEditable()) {
+			throw new CashValidationException(NOT_ACTUAL_EDITABLE);
+		}
+		if (basis == null) {
+			throw new CashValidationException("請選依據");
+		}
+		if (amount == null || amount.signum() <= 0 || amount.stripTrailingZeros().scale() > 0) {
+			throw new CashValidationException("實際入帳金額要是正整數");
+		}
+		checkWholeAmount(amount);
+		String reason = basis.label();
+		if (basis == ActualBasis.OTHER) {
+			String text = cleanReason(otherReason);
+			if (text == null) {
+				throw new CashValidationException("選「其他」要寫原因");
+			}
+			reason = basis.label() + "：" + text;
+		}
+		Map<String, String> before = snapshot(m);
+		m.confirmActual(amount, basis);
+		writeEditRevisions(m, before, reason);
+		return flush(m);
+	}
+
+	static final String NOT_ACTUAL_EDITABLE = "這筆不能改成實際金額（只有配息、借款還本、借款利息可以）";
+
+	/** 改回系統算的金額（DR-092），寫修改紀錄。 */
+	@Transactional
+	public CashMovement revertActual(Long id, BigDecimal systemAmount) {
+		CashMovement m = findMineForEdit(id);
+		if (!m.actualEditable()) {
+			throw new CashValidationException(NOT_ACTUAL_EDITABLE);
+		}
+		Map<String, String> before = snapshot(m);
+		m.revertToSystem(systemAmount);
+		writeEditRevisions(m, before, "改回系統算的");
+		return flush(m);
+	}
 	/** 修改對帳：改的是當時輸入的實際餘額與日期。 */
 	@Transactional
 	public CashMovement editReconcile(Long id, ReconcileForm form, String reason) {
@@ -624,6 +671,7 @@ public class CashMovementService {
 		values.put("amount", money(m.getAmount()));
 		values.put("actualBalance", money(m.getActualBalance()));
 		values.put("note", m.getNote());
+		values.put("actualBasis", m.getActualBasis() == null ? null : m.getActualBasis().name());
 		return values;
 	}
 

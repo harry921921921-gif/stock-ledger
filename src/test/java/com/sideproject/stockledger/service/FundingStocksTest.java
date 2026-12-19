@@ -23,18 +23,21 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 
 import com.sideproject.stockledger.TestcontainersConfig;
+import com.sideproject.stockledger.dto.AccountMaintenance;
 import com.sideproject.stockledger.dto.AllocationLine;
 import com.sideproject.stockledger.dto.CashAccountForm;
 import com.sideproject.stockledger.dto.LoanCard;
 import com.sideproject.stockledger.dto.LoanForm;
 import com.sideproject.stockledger.dto.OpeningForm;
 import com.sideproject.stockledger.dto.PrincipalForm;
+import com.sideproject.stockledger.dto.RateSettingForm;
 import com.sideproject.stockledger.dto.TradeForm;
 import com.sideproject.stockledger.entity.AppUser;
 import com.sideproject.stockledger.entity.CashAccountType;
 import com.sideproject.stockledger.entity.Loan;
 import com.sideproject.stockledger.entity.LoanOrigin;
 import com.sideproject.stockledger.entity.LoanType;
+import com.sideproject.stockledger.entity.RateKind;
 import com.sideproject.stockledger.entity.Role;
 import com.sideproject.stockledger.entity.TradeType;
 import com.sideproject.stockledger.repository.AppUserRepository;
@@ -51,6 +54,9 @@ class FundingStocksTest {
 
 	@Autowired
 	private LoanService loans;
+
+	@Autowired
+	private RateSettingService rateSettings;
 
 	@Autowired
 	private CashMovementService cashMovements;
@@ -294,6 +300,67 @@ class FundingStocksTest {
 		loans.setCollateral(pledge.getId(), "0056", 0L);
 		assertThat(card().collateral()).isEmpty();
 		assertThat(card().maintenancePercent()).isNull();
+	}
+
+	/** 補繳目標（DR-084、DR-086）：新增質押時存下設定頁的預設 150%、130%、166%；補繳目標要高於追繳線。 */
+	@Test
+	void newPledgeGetsDefaultThresholdsAndTopUp() {
+		assertThat(card().warnPercent()).isEqualByComparingTo("150");
+		assertThat(card().callPercent()).isEqualByComparingTo("130");
+		assertThat(card().topUpPercent()).isEqualByComparingTo("166");
+
+		loans.setThresholds(pledge.getId(), new BigDecimal("150"), new BigDecimal("130"), new BigDecimal("180"));
+		assertThat(card().topUpPercent()).isEqualByComparingTo("180");
+		assertThatThrownBy(() -> loans.setThresholds(pledge.getId(), new BigDecimal("150"), new BigDecimal("130"),
+				new BigDecimal("130")))
+			.hasMessage("補繳目標要高於追繳線");
+	}
+
+	/** 設定頁改預設值（DR-086）：只影響之後新增的質押，已經存的不變。 */
+	@Test
+	void personalDefaultsApplyOnlyToNewPledges() {
+		rateSettings.addPersonalVersion(new RateSettingForm(RateKind.PLEDGE_TOPUP_DEFAULT, new BigDecimal("170"),
+				today, null));
+		Loan later = loans.create(new LoanForm("凱基質押", LoanType.PLEDGE, "凱基銀行", LoanOrigin.EXISTING,
+				new BigDecimal("100000"), today.minusDays(1), new BigDecimal("100000"), new BigDecimal("3"), null,
+				settlement, 25, null, null, null));
+
+		assertThat(loans.thresholdsOf(later.getId()).topUpPercent()).isEqualByComparingTo("170");
+		assertThat(loans.thresholdsOf(pledge.getId()).topUpPercent()).isEqualByComparingTo("166");
+	}
+
+	/**
+	 * 追繳估算（DR-084）：擔保 0056 1,000 股 × 60 ＝ 60,000，借款 400,000，補回 166%：
+	 * 還 400,000 − 60,000 ÷ 1.66 ＝ 363,855.42 → 363,856；多押 664,000 − 60,000 ＝ 604,000。
+	 */
+	@Test
+	void accountShowsTopUpEstimate() {
+		trades.create(buyWithLoan(0));
+		loans.setCollateral(pledge.getId(), "0056", 1000L);
+
+		AccountMaintenance a = loans.fundingView().account();
+		assertThat(a.topUpPercent()).isEqualByComparingTo("166");
+		assertThat(a.repayToTopUp()).isEqualByComparingTo("363856");
+		assertThat(a.collateralToTopUp()).isEqualByComparingTo("604000");
+	}
+
+	/**
+	 * 以股票看（C3，DR-090）：整戶下面每檔一列（同一檔押在好幾筆借款會合併），附收盤價。整戶已經低於追繳線，
+	 * 所以沒有「只有它跌」的跌幅與價格。
+	 */
+	@Test
+	void accountListsPledgedStocks() {
+		trades.create(buyWithLoan(0));
+		loans.setCollateral(pledge.getId(), "0056", 1000L);
+
+		AccountMaintenance a = loans.fundingView().account();
+		assertThat(a.byStock()).singleElement().satisfies(s -> {
+			assertThat(s.code()).isEqualTo("0056");
+			assertThat(s.shares()).isEqualTo(1000);
+			assertThat(s.price()).isEqualByComparingTo("60");
+			assertThat(s.callDropPercent()).isNull();
+			assertThat(s.callPrice()).isNull();
+		});
 	}
 
 	/** 有股票用到的借款不能作廢；別人的借款看不到也改不到。 */

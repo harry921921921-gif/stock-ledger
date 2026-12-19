@@ -76,6 +76,17 @@ class DataControllerTest {
 			.andExpect(content().string(not(containsString("匯出全部使用者"))));
 	}
 
+	/** 設定頁「我的期初資料」（G4，DR-089）：設定首頁有連結，頁面有對帳表的標題。 */
+	@Test
+	@WithUserDetails(value = "dc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void openingDataPage() throws Exception {
+		mvc.perform(get("/settings"))
+			.andExpect(content().string(containsString("/settings/opening")));
+		mvc.perform(get("/settings/opening"))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString("我的期初資料")));
+	}
+
 	/** 下載：zip、附件檔名；要 CSRF。 */
 	@Test
 	@WithUserDetails(value = "dc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)

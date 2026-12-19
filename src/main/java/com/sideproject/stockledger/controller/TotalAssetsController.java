@@ -19,6 +19,7 @@ public class TotalAssetsController {
 	@GetMapping("/assets")
 	public String page(Model model) {
 		model.addAttribute("view", service.view());
+		model.addAttribute("trend", service.trend());
 		return "assets/index";
 	}
 

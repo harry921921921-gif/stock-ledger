@@ -204,6 +204,30 @@ public class LoanPostingService {
 		return apply(loan, f, plan(loan, f, today, fixed, true), fixed).differs();
 	}
 
+	/**
+	 * 每期還本、利息照目前合約算出來的金額（DR-092 第 2 階段）：全部異動頁和記的金額並列「系統算」。key＝現金異動 id。
+	 * 手改過的期數放「之前各期照實際、這一期照公式」的值（和 {@link #reconcile} 比較時同一套）；只讀，不寫任何東西。
+	 * 沒有期別的紀錄（手記的還本、到期一次還的利息）不在結果裡。借款要是登入者的，由呼叫端確認。
+	 */
+	@Transactional(readOnly = true)
+	public Map<Long, BigDecimal> systemAmounts(Loan loan, LocalDate today) {
+		LoanFacts f = facts.read(loan);
+		Set<Long> edited = new HashSet<>(revisions.findUserEditedMovementIds(loan.getUserId(), SYSTEM_REASONS));
+		Set<Long> fixed = f.active().stream()
+			.map(CashMovement::getId)
+			.filter(edited::contains)
+			.collect(Collectors.toSet());
+		Map<Key, CashMovement> active = activeByKey(f);
+		Map<Long, BigDecimal> result = new HashMap<>();
+		for (Planned p : plan(loan, f, today, fixed, true)) {
+			CashMovement m = active.get(new Key(p.type(), p.period()));
+			if (m != null && p.amount().signum() > 0) {
+				result.putIfAbsent(m.getId(), p.amount());
+			}
+		}
+		return result;
+	}
+
 	// ---------- 應有的期數 ----------
 
 	/**

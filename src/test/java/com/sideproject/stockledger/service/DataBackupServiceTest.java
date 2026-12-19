@@ -3,7 +3,9 @@ package com.sideproject.stockledger.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 import org.junit.jupiter.api.AfterEach;
@@ -22,7 +24,9 @@ import org.springframework.test.context.ActiveProfiles;
 
 import com.sideproject.stockledger.TestcontainersConfig;
 import com.sideproject.stockledger.dto.DataPage;
+import com.sideproject.stockledger.dto.RateSettingForm;
 import com.sideproject.stockledger.entity.AppUser;
+import com.sideproject.stockledger.entity.RateKind;
 import com.sideproject.stockledger.entity.Role;
 import com.sideproject.stockledger.repository.AppUserRepository;
 import com.sideproject.stockledger.security.AppUserDetailsService;
@@ -35,6 +39,9 @@ class DataBackupServiceTest {
 
 	@Autowired
 	private DataBackupService service;
+
+	@Autowired
+	private RateSettingService rateSettings;
 
 	@Autowired
 	private AppUserRepository users;
@@ -54,6 +61,7 @@ class DataBackupServiceTest {
 	@BeforeEach
 	void setUp() {
 		jdbc.update("DELETE FROM backup_log");
+		jdbc.update("DELETE FROM rate_setting WHERE user_id IS NOT NULL");
 		create("bk-amy", Role.USER);
 		create("bk-root", Role.ADMIN);
 	}
@@ -140,7 +148,22 @@ class DataBackupServiceTest {
 		DataPage page = service.page();
 
 		assertThat(page.lastExport()).matches("\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}");
-		assertThat(page.exportNotice()).contains("超過一年沒有匯出");
+		assertThat(page.exportNotice()).contains("超過 365 天沒有匯出");
+	}
+
+	/** 匯出提醒天數可以自己設（DR-087）：設 30 天，31 天前匯出就提醒，20 天前不提醒。 */
+	@Test
+	void backupReminderUsesPersonalDays() {
+		loginAs("bk-amy");
+		rateSettings.addPersonalVersion(new RateSettingForm(RateKind.BACKUP_REMINDER_DAYS, new BigDecimal("30"),
+				LocalDate.now(clock), null));
+		Long amy = jdbc.queryForObject("SELECT id FROM app_user WHERE username = 'bk-amy'", Long.class);
+		jdbc.update("INSERT INTO backup_log (happened_at, kind, result, file_name, user_id) VALUES (?, 'EXPORT', "
+				+ "'SUCCESS', 'a.zip', ?)", LocalDateTime.now(clock).minusDays(31).withNano(0), amy);
+		assertThat(service.page().exportNotice()).contains("超過 30 天沒有匯出");
+
+		jdbc.update("UPDATE backup_log SET happened_at = ?", LocalDateTime.now(clock).minusDays(20).withNano(0));
+		assertThat(service.page().exportNotice()).isNull();
 	}
 
 	private void insertBackup(LocalDateTime at, String result, String file) {

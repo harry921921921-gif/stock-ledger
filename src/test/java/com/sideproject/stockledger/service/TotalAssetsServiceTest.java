@@ -31,9 +31,12 @@ import com.sideproject.stockledger.dto.Direction;
 import com.sideproject.stockledger.dto.MovementRow;
 import com.sideproject.stockledger.dto.OpeningForm;
 import com.sideproject.stockledger.dto.PrincipalForm;
+import com.sideproject.stockledger.dto.RateSettingForm;
 import com.sideproject.stockledger.dto.ReconcileForm;
+import com.sideproject.stockledger.entity.RateKind;
 import com.sideproject.stockledger.dto.TradeForm;
 import com.sideproject.stockledger.entity.TradeType;
+import com.sideproject.stockledger.dto.NetWorthTrend;
 import com.sideproject.stockledger.dto.TotalAssetsView;
 import com.sideproject.stockledger.entity.AppUser;
 import com.sideproject.stockledger.entity.CashAccountType;
@@ -52,6 +55,9 @@ class TotalAssetsServiceTest {
 
 	@Autowired
 	private TotalAssetsService service;
+
+	@Autowired
+	private RateSettingService rateSettings;
 
 	@Autowired
 	private CashMovementService movements;
@@ -93,6 +99,7 @@ class TotalAssetsServiceTest {
 		jdbc.update("DELETE FROM trade");
 		jdbc.update("DELETE FROM pledge_collateral");
 		jdbc.update("DELETE FROM rate_setting WHERE loan_id IS NOT NULL");
+		jdbc.update("DELETE FROM rate_setting WHERE user_id IS NOT NULL");
 		jdbc.update("DELETE FROM loan");
 		jdbc.update("DELETE FROM recurring_item");
 		jdbc.update("DELETE FROM cash_account");
@@ -205,6 +212,23 @@ class TotalAssetsServiceTest {
 
 		assertThat(card(view, "太久沒對帳").reconcileOverdue()).isTrue();
 		assertThat(card(view, "剛好 30 天").reconcileOverdue()).isFalse();
+	}
+
+	/** 對帳提醒天數可以自己設（DR-087）：設 60 天，31 天沒對帳不提醒、61 天才提醒；畫面顯示設定的天數。 */
+	@Test
+	void reconcileReminderUsesPersonalDays() {
+		rateSettings.addPersonalVersion(
+				new RateSettingForm(RateKind.RECONCILE_REMINDER_DAYS, new BigDecimal("60"), today, null));
+		Long recent = account("31 天");
+		Long old = account("61 天");
+		movements.setOpening(recent, new OpeningForm(today.minusDays(31), BigDecimal.ZERO));
+		movements.setOpening(old, new OpeningForm(today.minusDays(61), BigDecimal.ZERO));
+
+		TotalAssetsView view = service.view();
+
+		assertThat(card(view, "31 天").reconcileOverdue()).isFalse();
+		assertThat(card(view, "61 天").reconcileOverdue()).isTrue();
+		assertThat(card(view, "61 天").reconcileDays()).isEqualTo(60);
 	}
 
 	/** 沒有初始現金餘額也沒對帳：從帳戶建立日起算。 */
@@ -423,6 +447,50 @@ class TotalAssetsServiceTest {
 		assertThat(service.view().pledgedValue()).isEqualByComparingTo("0");
 	}
 
+
+	/**
+	 * 總資產走勢圖（DR-091）：前兩個月 1 號記初始現金 1,000，上個月 1 號存入 500、記期初持股 1,000 股（成本 30，
+	 * 那時還沒有收盤價 → 用成本 30,000），今天收盤 60、今天開始的舊借款 400,000。
+	 */
+	@Test
+	void trendByMonthEnd() {
+		YearMonth m2 = YearMonth.from(today).minusMonths(2);
+		YearMonth m1 = YearMonth.from(today).minusMonths(1);
+		Long a = account("A");
+		movements.setOpening(a, new OpeningForm(m2.atDay(1), new BigDecimal("1000")));
+		movements.record(form(CashMovementType.DEPOSIT, m1.atDay(1), a, null, "500"));
+		jdbc.update("INSERT INTO stock (code, name, kind, dividends_per_year, updated_at) VALUES ('0056', '元大高股息', "
+				+ "'ETF', 4, NOW())");
+		Long stockId = jdbc.queryForObject("SELECT id FROM stock WHERE code = '0056'", Long.class);
+		jdbc.update("INSERT INTO stock_price (stock_id, trade_date, close_price) VALUES (?, ?, 60)", stockId, today);
+		trades.create(new TradeForm(TradeType.OPENING, m1.atDay(1), "0056", null, 1000L, new BigDecimal("30"), null,
+				null, null, List.of()));
+		int payDay = today.getDayOfMonth() == 25 ? 24 : 25;
+		loans.create(new LoanForm("玉山質押", LoanType.PLEDGE, "玉山銀行", LoanOrigin.EXISTING, new BigDecimal("400000"),
+				today, new BigDecimal("400000"), new BigDecimal("3"), null, a, payDay, null, null, null));
+
+		NetWorthTrend trend = service.trend();
+
+		assertThat(trend.points()).extracting(NetWorthTrend.TrendPoint::date)
+			.containsExactly(m2.atEndOfMonth(), m1.atEndOfMonth(), today);
+		assertThat(trend.points()).extracting(NetWorthTrend.TrendPoint::totalAssets)
+			.usingComparatorForType(BigDecimal::compareTo, BigDecimal.class)
+			.containsExactly(new BigDecimal("1000"), new BigDecimal("31500"), new BigDecimal("61500"));
+		assertThat(trend.points()).extracting(NetWorthTrend.TrendPoint::netWorth)
+			.usingComparatorForType(BigDecimal::compareTo, BigDecimal.class)
+			.containsExactly(new BigDecimal("1000"), new BigDecimal("31500"), new BigDecimal("-338500"));
+		assertThat(trend.top()).isEqualByComparingTo("61500");
+		assertThat(trend.bottom()).isEqualByComparingTo("-338500");
+		assertThat(trend.assetsLine()).startsWith("0.00,").contains(" 600.00,0.00");
+		assertThat(trend.netLine()).endsWith("600.00,200.00");
+	}
+
+	/** 沒有任何資料：沒有點，畫面不畫圖。 */
+	@Test
+	void emptyTrend() {
+		assertThat(service.trend().points()).isEmpty();
+		assertThat(service.trend().drawable()).isFalse();
+	}
 	private Long account(String name) {
 		return accounts.create(new CashAccountForm(name, CashAccountType.BANK_DEMAND, "國泰世華")).getId();
 	}

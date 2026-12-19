@@ -34,12 +34,16 @@
 			<span th:if="${d.amountAtDue() != null}" th:text="|，要還約 ${@money.plain(d.amountAtDue())} 元|">，要還約 104,000 元</span> ·
 			<a th:href="@{/funding}">看資金來源</a>
 		</p>
+		<p class="alert alert-warning" th:if="${tightest != null}">
+			<span th:text="|未來 12 個月最緊：${tightest.month()}，結餘 ${@money.plain(tightest.balance())} 不夠|">未來 12 個月最緊：2027-07，結餘 -100,000 不夠</span> ·
+			<a th:href="@{/cashflow}">看現金流</a>
+		</p>
 		<p class="alert" th:if="${a != null}"
 				th:classappend="${a.level() == 'CALL'} ? 'alert-error' : (${a.level() == 'WARN'} ? 'alert-warning' : 'alert-info')">
 			<span th:if="${a.level() == 'OK'}">整戶維持率 <strong class="mono" th:text="|${a.percent()}%|">153.75%</strong>，再一起跌
 				<strong class="mono" th:text="|${a.dropToWarnPercent()}%|">2.43%</strong> 會到提醒線 <span th:text="|${a.warnPercent()}%|">150%</span></span>
 			<span th:if="${a.level() == 'WARN'}">整戶維持率 <strong class="mono" th:text="|${a.percent()}%|">146.88%</strong>，低於提醒線
-				<span th:text="|${a.warnPercent()}%|">150%</span>；再一起跌 <strong class="mono" th:text="|${a.dropToCallPercent()}%|">11.49%</strong> 會被追繳</span>
+				<span th:text="|${a.warnPercent()}%|">150%</span>；再跌 <strong class="mono" th:text="|${a.dropToCallPercent()}%|">11.49%</strong> 到追繳線</span>
 			<span th:if="${a.level() == 'CALL'}">整戶維持率 <strong class="mono" th:text="|${a.percent()}%|">125.00%</strong>，低於追繳線
 				<span th:text="|${a.callPercent()}%|">130%</span>，券商會通知補繳</span> ·
 			<a th:href="@{/funding}">看資金來源</a>
@@ -67,6 +71,7 @@
 						th:classappend="${v.stockReturnPercent().signum() < 0} ? 'negative' : 'positive'"
 						th:text="|${v.stockReturnPercent()}%|">−8.86%</span>
 				<span class="stat-value" th:if="${v.stockReturnPercent() == null}">—</span>
+				<span class="stat-note"><span th:replace="~{fragments/annualized :: text(${v.stockAnnualized()})}">年化 18.52%</span></span>
 			</div>
 			<div class="stat-card">
 				<span class="stat-label">借款投資淨賺</span>
@@ -171,10 +176,17 @@
 				<details class="call-details">
 					<summary>追繳</summary>
 					<div>
-						<p>整戶低於 <span th:text="|${a.callPercent()}%|">130%</span> 時券商會通知補繳，可以：</p>
-						<p><strong>① 補錢</strong>：還一部分借款</p>
-						<p><strong>② 補股票</strong>：多押還沒質押的股票</p>
-						<p class="muted">要補多少、期限幾天以券商追繳通知為準。各檔跌多少會追繳見資金來源頁。</p>
+						<p>整戶低於 <span th:text="|${a.callPercent()}%|">130%</span> 時券商會通知補繳，要補回
+							<strong th:text="|${a.topUpPercent()}%|">166%</strong>（補繳目標）才解除：</p>
+						<div class="topup" th:if="${a.repayToTopUp() != null and a.repayToTopUp().signum() > 0}">
+							<p class="topup-row"><span><strong>① 補錢</strong>：還一部分借款</span>
+								<span>約 <strong class="mono" th:text="${@money.plain(a.repayToTopUp())}">86,832</strong> 元</span></p>
+							<p class="topup-row"><span><strong>② 補股票</strong>：多押還沒質押的股票</span>
+								<span>市值約 <strong class="mono" th:text="${@money.plain(a.collateralToTopUp())}">144,140</strong> 元</span></p>
+						</div>
+						<p th:if="${a.repayToTopUp() != null and a.repayToTopUp().signum() == 0}">
+							目前維持率高於補繳目標 <span th:text="|${a.topUpPercent()}%|">166%</span>，不用補。</p>
+						<p class="muted">估計，用今天收盤價算；實際金額與期限以券商追繳通知為準。各檔跌多少會追繳見資金來源頁。</p>
 					</div>
 				</details>
 			</section>
@@ -187,7 +199,10 @@
 					<div>
 						<ul class="ledger-list">
 							<li th:each="c : ${v.changeItems()}" th:classappend="${c.amount().signum() == 0} ? 'zero'">
-								<span th:text="${c.label()}">股價漲跌（帳面）</span><span class="dots"></span>
+								<!--/* 一筆一筆的現金異動：點到那個月的全部異動逐筆對、就地改成實際金額（DR-092） */-->
+								<a th:if="${c.inMovements() and c.amount().signum() != 0}" th:href="@{/assets/movements(month=${v.month()})}"
+										th:text="${c.label()}" th:title="|看 ${v.month()} 的每一筆，可以改成實際金額|">配息（已扣二代健保）</a>
+								<span th:unless="${c.inMovements() and c.amount().signum() != 0}" th:text="${c.label()}">股價漲跌（帳面）</span><span class="dots"></span>
 								<span class="num" th:classappend="${c.amount().signum() < 0} ? 'negative' : (${c.amount().signum() > 0} ? 'positive' : '')"
 										th:text="${@money.signed(c.amount())}">−181,420</span>
 							</li>

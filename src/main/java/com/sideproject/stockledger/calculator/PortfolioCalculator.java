@@ -55,7 +55,7 @@ public final class PortfolioCalculator {
 			if (!t.stockId().equals(stockId) || t.date().isAfter(day)) {
 				continue;
 			}
-			shares += t.type() == TradeType.SELL ? -t.shares() : t.shares();
+			shares += t.type().signedShares(t.shares());
 		}
 		return shares;
 	}
@@ -147,15 +147,17 @@ public final class PortfolioCalculator {
 					}
 					h.own = h.own.add(t.amount().subtract(loanTotal));
 				}
-				case STOCK_DIVIDEND, SPLIT -> {
-					// 配股與分割（DR-058）：股數增加、總成本不變，借款股數照比例放大
+				case STOCK_DIVIDEND, SPLIT, REVERSE_SPLIT -> {
+					// 配股、分割（DR-058）與反分割（DR-105）：股數變多或變少、總成本不變，借款股數照比例縮放
+					long delta = t.type().signedShares(t.shares());
 					if (h.shares > 0) {
-						BigDecimal factor = BigDecimal.valueOf(h.shares + t.shares()).divide(BigDecimal.valueOf(h.shares),
+						BigDecimal factor = BigDecimal.valueOf(h.shares + delta).divide(BigDecimal.valueOf(h.shares),
 								SCALE * 2, RoundingMode.HALF_UP);
 						h.loanShares.replaceAll((loan, count) -> scale(count.multiply(factor)));
 					}
-					h.shares += t.shares();
+					h.shares += delta;
 				}
+				case CAPITAL_REDUCTION -> reduce(h, t);
 				case SELL -> sell(h, t);
 			}
 		}
@@ -182,6 +184,35 @@ public final class PortfolioCalculator {
 			h.cost = h.cost.subtract(costOfSold);
 			h.shares -= t.shares();
 			sales.add(new RealizedSale(t.id(), t.stockId(), t.date(), t.shares(), costOfSold, t.amount(), gain));
+		}
+
+		/**
+		 * 減資（DR-105）：股數減少；總成本扣掉退款，最低到 0，多的算已實現獲利。
+		 * 自有與各借款的成本標記照「扣掉的成本 ÷ 總成本」同比例減少；借款的已實現照賣出的算法（DR-045）：
+		 * 退款 × 借款股數 ÷ 持股 − 扣掉的標記。借款股數照 新股數 ÷ 舊股數 縮小。
+		 */
+		private void reduce(Holding h, TradeEvent t) {
+			if (t.shares() > h.shares) {
+				throw new IllegalArgumentException("減資減少 " + t.shares() + " 股超過持有的 " + h.shares + " 股");
+			}
+			BigDecimal refund = t.amount();
+			BigDecimal cut = refund.min(h.cost);
+			BigDecimal p = h.cost.signum() > 0 ? cut.divide(h.cost, SCALE * 2, RoundingMode.HALF_UP) : BigDecimal.ZERO;
+			BigDecimal held = BigDecimal.valueOf(h.shares);
+			for (Map.Entry<Long, BigDecimal> e : h.loanTags.entrySet()) {
+				BigDecimal loanShares = h.loanShares.getOrDefault(e.getKey(), BigDecimal.ZERO);
+				BigDecimal tagCut = cut.compareTo(h.cost) == 0 ? e.getValue() : scale(e.getValue().multiply(p));
+				realized.merge(e.getKey(), share(refund, loanShares, held).subtract(tagCut), BigDecimal::add);
+				e.setValue(e.getValue().subtract(tagCut));
+			}
+			BigDecimal factor = BigDecimal.valueOf(h.shares - t.shares()).divide(held, SCALE * 2, RoundingMode.HALF_UP);
+			h.loanShares.replaceAll((loan, count) -> scale(count.multiply(factor)));
+			h.own = cut.compareTo(h.cost) == 0 ? BigDecimal.ZERO : h.own.subtract(scale(h.own.multiply(p)));
+			h.cost = h.cost.subtract(cut);
+			h.shares -= t.shares();
+			if (refund.compareTo(cut) > 0) {
+				sales.add(new RealizedSale(t.id(), t.stockId(), t.date(), t.shares(), cut, refund, refund.subtract(cut)));
+			}
 		}
 
 		void dividend(DividendIncome d) {

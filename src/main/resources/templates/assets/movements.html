@@ -51,7 +51,8 @@
 		<table class="table" th:unless="${#lists.isEmpty(rows)}">
 			<thead><tr><th>日期</th><th>帳戶</th><th>內容</th><th class="num">金額</th><th>操作</th></tr></thead>
 			<tbody>
-				<tr th:each="m : ${rows}" th:classappend="${m.voided()} ? 'voided' : ''">
+				<th:block th:each="m : ${rows}" th:with="a=${actuals == null ? null : actuals.get(m.id())}">
+				<tr th:id="|movement-${m.id()}|" th:classappend="${m.voided()} ? 'voided' : ''">
 					<td th:text="${m.date()}">2026-10-07</td>
 					<td th:text="${m.accountLabel()}">銀行活存</td>
 					<td>
@@ -60,22 +61,32 @@
 						<span class="badge" th:if="${m.voided()}">已作廢</span>
 						<span class="badge" th:if="${m.revised() and !m.voided()}">曾修改</span>
 						<span class="badge" th:if="${m.beforeOpening() and !m.voided()}" title="早於這個帳戶的初始現金餘額日期，已經包含在初始餘額裡，不再影響餘額">已含在初始餘額</span>
+						<!--/* 配息、借款還本、借款利息：實際／系統算（DR-092 第 2 階段），數字由 ActualAmountService 算好 */-->
+						<th:block th:if="${a != null}">
+							<span th:replace="~{fragments/actual-amount :: tag(${a.confirmed()}, ${a.statusLabel()})}">系統算</span>
+							<span class="muted small mono" th:if="${a.difference() != null}"
+									th:text="|系統算 ${@money.plain(a.systemAmount())}，差 ${@money.signed(a.difference())}|">系統算 1,733，差 +1</span>
+						</th:block>
 					</td>
 					<td class="num" th:replace="~{fragments/movement-amount :: amount(${m})}">+62,000</td>
 					<td>
-						<th:block th:unless="${m.voided()}">
-							<a th:href="@{/assets/movements/{id}/edit(id=${m.id()})}">修改</a>
+						<span class="row-actions" th:unless="${m.voided()}" th:with="what=|${m.date()} ${m.description()}|">
+							<th:block th:if="${a != null}"><button th:replace="~{fragments/actual-amount :: toggle(|movement-edit-${m.id()}|, ${what})}"></button></th:block>
+							<a th:replace="~{fragments/icons :: edit(@{/assets/movements/{id}/edit(id=${m.id()})}, ${what})}"></a>
 							<!-- 股票交易自動記的那筆：要到股票頁作廢交易，這裡不給作廢 -->
-							<form class="inline-form" method="post" th:action="@{/assets/movements/{id}/void(id=${m.id()})}"
+							<form method="post" th:action="@{/assets/movements/{id}/void(id=${m.id()})}"
 									th:unless="${m.fromTrade()}"
-									data-confirm="確定要作廢這筆嗎？作廢後不再計入金額，但會留下紀錄。">
-								<input type="text" name="reason" maxlength="200" placeholder="作廢原因（可不填）"
-										th:attr="aria-label=|作廢 ${m.date()} 這筆的原因|">
-								<button type="submit" class="btn btn-secondary" data-busy-text="作廢中…">作廢</button>
+									data-confirm="確定要作廢這筆嗎？作廢後不再計入金額，但會留下紀錄。" data-reason-prompt="作廢原因（可不填）：">
+								<input type="hidden" name="reason">
+								<button th:replace="~{fragments/icons :: void(${what})}"></button>
 							</form>
-						</th:block>
+						</span>
 					</td>
 				</tr>
+				<tr class="detail-row" th:if="${a != null and !m.voided()}" th:id="|movement-edit-${m.id()}|" hidden>
+					<td colspan="5"><div th:replace="~{fragments/actual-amount :: panel(@{/assets/movements/{id}/actual(id=${m.id()},loan=${viewLoan})}, ${a.revertible()} ? @{/assets/movements/{id}/revert(id=${m.id()},loan=${viewLoan})} : null, ${m.amount()}, ${a.systemAmount()}, |movement-${m.id()}|, ${m.direction().name() == 'IN'} ? '實際入帳' : '實際扣款')}"></div></td>
+				</tr>
+				</th:block>
 			</tbody>
 		</table>
 	</main>

@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" xmlns:th="http://www.thymeleaf.org">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>我的期初資料 · 台股資產帳本</title>
+	<link rel="stylesheet" th:href="@{/css/app.css}">
+	<script th:src="@{/js/app.js}" defer></script>
+</head>
+<body>
+<!-- 設定頁「我的期初資料」（G4，DR-089）：和引導完成頁同一張對帳表（OnboardingService.openingChecks 組好文字），連結到一般頁面。 -->
+<div class="app">
+	<aside th:replace="~{fragments/layout :: sidebar('settings')}"></aside>
+	<main class="content">
+		<p><a th:href="@{/settings}">← 設定</a></p>
+		<h1>我的期初資料</h1>
+		<p class="muted">拿銀行和券商 App 對照下面的數字；不一樣就按右邊的連結到那一頁改。股票的股數要和券商庫存一樣；質押中的股票不在庫存裡，要加回去比。</p>
+		<p class="muted" th:if="${#lists.isEmpty(checks)}">還沒有任何帳戶、借款或股票。</p>
+		<table class="table done-checks" th:if="${!#lists.isEmpty(checks)}">
+			<thead><tr><th></th><th>項目</th><th>系統算出來的</th><th></th></tr></thead>
+			<tbody>
+			<tr th:each="c : ${checks}">
+				<td class="muted" th:text="${c.group()}">借款</td>
+				<td th:text="${c.item()}">土銀信貸</td>
+				<td th:text="${c.value()}">剩餘本金 368,912</td>
+				<td><a th:each="l : ${c.links()}" class="btn btn-link" th:href="@{${l.url()}}" th:text="${l.label()}">去改</a></td>
+			</tr>
+			</tbody>
+		</table>
+	</main>
+</div>
+</body>
+</html>

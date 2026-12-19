@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -33,8 +34,15 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import com.sideproject.stockledger.TestcontainersConfig;
 import com.sideproject.stockledger.entity.AppUser;
+import com.sideproject.stockledger.entity.Loan;
+import com.sideproject.stockledger.entity.LoanOrigin;
+import com.sideproject.stockledger.entity.LoanType;
+import com.sideproject.stockledger.entity.RateSetting;
 import com.sideproject.stockledger.entity.Role;
 import com.sideproject.stockledger.repository.AppUserRepository;
+import com.sideproject.stockledger.repository.LoanRepository;
+import com.sideproject.stockledger.repository.RateSettingRepository;
+import com.sideproject.stockledger.service.LoanPostingService;
 
 /** 現金異動的畫面：新增、對帳、初始現金餘額、全部異動、修改／作廢（spec 4.6、4.9）。 */
 @SpringBootTest
@@ -59,6 +67,15 @@ class CashMovementControllerTest {
 
 	@Autowired
 	private Clock clock;
+
+	@Autowired
+	private LoanRepository loans;
+
+	@Autowired
+	private RateSettingRepository rates;
+
+	@Autowired
+	private LoanPostingService posting;
 
 	private LocalDate today;
 	private Long bank;
@@ -217,6 +234,81 @@ class CashMovementControllerTest {
 
 		assertThat(jdbc.queryForObject("SELECT voided FROM cash_movement WHERE id = ?", Boolean.class, amyMovement))
 			.isFalse();
+	}
+
+	/** 借款的「看紀錄」：每期利息並列系統算，就地改成實際扣款，存好回到同一個借款的列表（DR-092 第 2 階段）。 */
+	@Test
+	@WithUserDetails(value = "mc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void loanInterestActualAmountInPlace() throws Exception {
+		Long loanId = creditLoan("mc-amy");
+		Long interest = jdbc.queryForObject("SELECT MIN(id) FROM cash_movement WHERE loan_id = ? AND type = 'LOAN_INTEREST'",
+				Long.class, loanId);
+		BigDecimal system = jdbc.queryForObject("SELECT amount FROM cash_movement WHERE id = ?", BigDecimal.class, interest);
+
+		mvc.perform(get("/assets/movements").param("loan", loanId.toString()))
+			.andExpect(content().string(containsString("aria-controls=\"movement-edit-" + interest + "\"")))
+			.andExpect(content().string(containsString("id=\"movement-edit-" + interest + "\"")))
+			.andExpect(content().string(containsString("實際扣款")))
+			.andExpect(content().string(containsString("系統算")));
+
+		mvc.perform(post("/assets/movements/{id}/actual", interest).with(csrf())
+				.param("amount", system.add(BigDecimal.ONE).toPlainString())
+				.param("basis", "BANK_NOTICE")
+				.param("loan", loanId.toString()))
+			.andExpect(redirectedUrl("/assets/movements?loan=" + loanId + "#movement-" + interest));
+
+		mvc.perform(get("/assets/movements").param("loan", loanId.toString()))
+			.andExpect(content().string(containsString("實際 · 照銀行通知")))
+			.andExpect(content().string(containsString("差 +1")));
+	}
+
+	/** 資金來源頁的剩餘本金對帳（DR-092 第 3 階段，只引導補記）：一樣、銀行比較少（帶去記還本、金額先填好）、打錯字；不寫任何東西。 */
+	@Test
+	@WithUserDetails(value = "mc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void principalCheckOnFundingPage() throws Exception {
+		Long loanId = creditLoan("mc-amy");
+		long ledger = 400000 - jdbc.queryForObject("SELECT COALESCE(SUM(amount), 0) FROM cash_movement WHERE loan_id = ? "
+				+ "AND type = 'LOAN_PRINCIPAL' AND voided = FALSE", Long.class, loanId);
+		int before = movementCount();
+
+		mvc.perform(get("/funding"))
+			.andExpect(content().string(containsString("aria-controls=\"principal-check-" + loanId + "\"")));
+		mvc.perform(get("/funding").param("check", loanId.toString()).param("bankRemaining", String.valueOf(ledger)))
+			.andExpect(content().string(containsString("帳上和銀行都是")));
+		mvc.perform(get("/funding").param("check", loanId.toString()).param("bankRemaining", String.valueOf(ledger - 1000)))
+			.andExpect(content().string(containsString("銀行比帳上少 1,000 元")))
+			.andExpect(content().string(containsString("/funding/" + loanId + "/repay?amount=1000")))
+			.andExpect(content().string(containsString("/assets/movements?loan=" + loanId)));
+		mvc.perform(get("/funding").param("check", loanId.toString()).param("bankRemaining", "abc"))
+			.andExpect(content().string(containsString("請填銀行 App 上的剩餘本金")));
+		mvc.perform(get("/funding/{id}/repay", loanId).param("amount", "1000"))
+			.andExpect(content().string(containsString("value=\"1000\"")));
+
+		assertThat(movementCount()).isEqualTo(before);
+	}
+
+	/** 別人的借款不能對帳。 */
+	@Test
+	@WithUserDetails(value = "mc-ben", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void otherUsersPrincipalCheckIs404() throws Exception {
+		Long loanId = creditLoan("mc-amy");
+
+		mvc.perform(get("/funding").param("check", loanId.toString()).param("bankRemaining", "1"))
+			.andExpect(status().isNotFound());
+	}
+
+	/** 別人的借款利息改不到。 */
+	@Test
+	@WithUserDetails(value = "mc-ben", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void otherUsersLoanInterestIs404() throws Exception {
+		Long loanId = creditLoan("mc-amy");
+		Long interest = jdbc.queryForObject("SELECT MIN(id) FROM cash_movement WHERE loan_id = ? AND type = 'LOAN_INTEREST'",
+				Long.class, loanId);
+
+		mvc.perform(post("/assets/movements/{id}/actual", interest).with(csrf())
+				.param("amount", "1").param("basis", "PASSBOOK"))
+			.andExpect(status().isNotFound());
+		mvc.perform(post("/assets/movements/{id}/revert", interest).with(csrf())).andExpect(status().isNotFound());
 	}
 
 	@Test
@@ -516,6 +608,18 @@ class CashMovementControllerTest {
 				+ "created_at) VALUES (?, ?, ?, ?, ?, ?, FALSE, NOW())", userId("mc-amy"), type, date, account,
 				amount == null ? null : new java.math.BigDecimal(amount), actual == null ? null : new java.math.BigDecimal(actual));
 		return jdbc.queryForObject("SELECT MAX(id) FROM cash_movement", Long.class);
+	}
+
+	/** 既有信貸 40 萬、2.5%、剩 60 期，三個月前開始、每月 5 號扣款，記到今天為止的每一期。 */
+	private Long creditLoan(String username) {
+		LocalDate start = today.minusMonths(3).withDayOfMonth(1);
+		Loan loan = loans.save(Loan.create(userId(username), "土銀信貸", LoanType.CREDIT, "土地銀行",
+				new BigDecimal("400000"), LoanOrigin.EXISTING, start, new BigDecimal("400000"), null, bank, 5, 60,
+				YearMonth.from(start).plusMonths(1), null, LocalDateTime.now(clock)));
+		rates.save(RateSetting.loanRate(userId(username), loan.getId(), new BigDecimal("0.025"), start,
+				LocalDateTime.now(clock)));
+		posting.postDue(loan, today);
+		return loan.getId();
 	}
 
 	private int movementCount() {

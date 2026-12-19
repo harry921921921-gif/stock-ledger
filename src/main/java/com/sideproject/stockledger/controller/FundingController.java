@@ -84,6 +84,12 @@ public class FundingController {
 		return trades.holdingValues();
 	}
 
+	/** 設定頁的質押預設門檻（DR-086）：新增借款的提醒線、追繳線、補繳目標欄位的 placeholder。 */
+	@ModelAttribute("pledgeDefaults")
+	public LoanService.Thresholds pledgeDefaults() {
+		return loans.defaultThresholds(loans.today());
+	}
+
 	/** 「還沒記在系統裡的質押股票」最多幾列（到了就不顯示「＋ 再加一檔」）。 */
 	@ModelAttribute("maxNewPledges")
 	public int maxNewPledges() {
@@ -95,10 +101,32 @@ public class FundingController {
 		return LoanOrigin.values();
 	}
 
+	/** check、bankRemaining：剩餘本金對帳（DR-092 第 3 階段），結果顯示在那張借款卡片裡。 */
 	@GetMapping("/funding")
-	public String index(Model model) {
+	public String index(@RequestParam(required = false) Long check,
+			@RequestParam(required = false) String bankRemaining, Model model) {
 		model.addAttribute("view", loans.fundingView());
+		if (check != null) {
+			model.addAttribute("checkLoan", check);
+			model.addAttribute("checkInput", bankRemaining);
+			try {
+				model.addAttribute("principalCheck", loans.principalCheck(check, wholeAmount(bankRemaining)));
+			}
+			catch (LoanValidationException ex) {
+				model.addAttribute("principalCheckError", ex.getMessage());
+			}
+		}
 		return "funding/index";
+	}
+
+	/** 打錯的數字當成沒填（Service 會說「請填銀行 App 上的剩餘本金」）。 */
+	private static BigDecimal wholeAmount(String text) {
+		try {
+			return text == null || text.isBlank() ? null : new BigDecimal(text.strip().replace(",", ""));
+		}
+		catch (NumberFormatException ex) {
+			return null;
+		}
 	}
 
 	// ---------- 新增、修改 ----------
@@ -133,7 +161,7 @@ public class FundingController {
 		return new LoanForm(f.name(), f.type(), f.bank(), f.origin(), f.originalAmount(), f.startDate(),
 				f.startPrincipal(), f.annualRatePercent(), f.disburseAccountId(), f.payAccountId(), f.payDay(),
 				f.remainingPeriods(), f.firstPeriod(), f.dueDate(), f.repaymentMethod(), f.monthlyPayment(), f.fee(),
-				f.collateral(), f.warnPercent(), f.callPercent(), rows);
+				f.collateral(), f.warnPercent(), f.callPercent(), rows, null, f.topUpPercent());
 	}
 
 	@PostMapping("/funding/new")
@@ -302,11 +330,19 @@ public class FundingController {
 
 	@PostMapping("/funding/{id}/thresholds")
 	public String setThresholds(@PathVariable Long id, @RequestParam(required = false) BigDecimal warnPercent,
-			@RequestParam(required = false) BigDecimal callPercent, RedirectAttributes redirect) {
+			@RequestParam(required = false) BigDecimal callPercent,
+			@RequestParam(required = false) BigDecimal topUpPercent, RedirectAttributes redirect) {
 		Loan loan = loans.find(id);
 		try {
-			loans.setThresholds(id, warnPercent, callPercent);
-			redirect.addFlashAttribute("message", "已更新「" + loan.getName() + "」的維持率提醒線與追繳線");
+			if (topUpPercent == null) {
+				loans.setThresholds(id, warnPercent, callPercent);
+			}
+			else {
+				loans.setThresholds(id, warnPercent, callPercent, topUpPercent);
+			}
+			// 沒送補繳目標（舊的表單）只改了兩條線，訊息照舊
+			redirect.addFlashAttribute("message", "已更新「" + loan.getName() + "」的"
+					+ (topUpPercent == null ? "維持率提醒線與追繳線" : "提醒線、追繳線與補繳目標"));
 		}
 		catch (LoanValidationException ex) {
 			redirect.addFlashAttribute("message", ex.getMessage());
@@ -316,14 +352,17 @@ public class FundingController {
 
 	// ---------- 還本、再動撥 ----------
 
+	/** amount：從剩餘本金對帳帶過來的差額（DR-092 第 3 階段），先填好；沒有就照預設。 */
 	@GetMapping("/funding/{id}/repay")
-	public String newRepay(@PathVariable Long id, Model model, HttpSession session) {
-		return principalForm(id, false, model, session);
+	public String newRepay(@PathVariable Long id, @RequestParam(required = false) BigDecimal amount, Model model,
+			HttpSession session) {
+		return principalForm(id, false, amount, model, session);
 	}
 
 	@GetMapping("/funding/{id}/redraw")
-	public String newRedraw(@PathVariable Long id, Model model, HttpSession session) {
-		return principalForm(id, true, model, session);
+	public String newRedraw(@PathVariable Long id, @RequestParam(required = false) BigDecimal amount, Model model,
+			HttpSession session) {
+		return principalForm(id, true, amount, model, session);
 	}
 
 	@PostMapping("/funding/{id}/repay")
@@ -340,12 +379,16 @@ public class FundingController {
 		return savePrincipal(id, true, form, result, formToken, session, model, redirect);
 	}
 
-	private String principalForm(Long id, boolean redraw, Model model, HttpSession session) {
+	private String principalForm(Long id, boolean redraw, BigDecimal amount, Model model, HttpSession session) {
 		Loan loan = loans.find(id);
 		model.addAttribute("loan", loan);
 		model.addAttribute("redraw", redraw);
-		model.addAttribute("form", redraw ? new PrincipalForm(loans.today(), null, loan.getPayAccountId())
-				: loans.repayDefaults(id));
+		PrincipalForm form = redraw ? new PrincipalForm(loans.today(), null, loan.getPayAccountId())
+				: loans.repayDefaults(id);
+		if (amount != null && amount.signum() > 0) {
+			form = new PrincipalForm(form.date(), amount, form.accountId(), form.interest());
+		}
+		model.addAttribute("form", form);
 		model.addAttribute("formToken", tokens.issue(session));
 		return PRINCIPAL_FORM;
 	}
@@ -470,7 +513,7 @@ public class FundingController {
 		return new LoanForm(f.name(), type, f.bank(), f.origin(), f.originalAmount(), f.startDate(), f.startPrincipal(),
 				f.annualRatePercent(), f.disburseAccountId(), f.payAccountId(), f.payDay(), f.remainingPeriods(),
 				f.firstPeriod(), f.dueDate(), f.repaymentMethod(), f.monthlyPayment(), f.fee(), f.collateral(),
-				f.warnPercent(), f.callPercent(), f.newPledges());
+				f.warnPercent(), f.callPercent(), f.newPledges(), null, f.topUpPercent());
 	}
 
 }

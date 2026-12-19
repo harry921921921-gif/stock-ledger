@@ -148,11 +148,14 @@ class MarketDataServiceTest {
 		return jdbc.queryForObject("SELECT COUNT(*) FROM price_update_log WHERE kind = ?", Integer.class, kind);
 	}
 
-	/** 啟動時只在股票清單是空的（新安裝）才抓；已經有股票就不抓（DR-070）。 */
+	/** 啟動時只在股票清單是空的（新安裝）才全部抓；已經有股票就不全部抓（DR-070）。 */
 	@Test
 	void startupFetchesOnlyWhenNoStocks() {
+		// 固定在收盤行情那天 15:00：第二次啟動的背景補抓（DR-083）沒有要補的日子，不會在測試結束後還在查
+		java.time.Clock at1500 = java.time.Clock.fixed(java.time.OffsetDateTime.parse("2026-10-21T15:00:00+08:00").toInstant(),
+				java.time.ZoneId.of("Asia/Taipei"));
 		MarketDataService enabled = new MarketDataService(twse, stockRepository, priceRepository, dividendRepository,
-				logRepository, splitRepository, outer, clock, true);
+				logRepository, splitRepository, outer, at1500, true);
 
 		enabled.onStartup();
 		Integer logsAfterFirst = jdbc.queryForObject("SELECT COUNT(*) FROM price_update_log", Integer.class);
@@ -166,6 +169,100 @@ class MarketDataServiceTest {
 		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM price_update_log", Integer.class)).isEqualTo(logsAfterFirst);
 		assertThat(jdbc.queryForObject("SELECT name FROM stock WHERE code = '0056'", String.class)).isEqualTo("元大高股息");
 	}
+
+	/** 開機補抓（DR-083）：最近一個應該有收盤價的平日＝平日 14:10 以後是今天，否則是前一個平日。 */
+	@Test
+	void lastExpectedCloseDay() {
+		assertThat(MarketDataService.lastExpectedCloseDay(java.time.LocalDateTime.parse("2026-10-27T14:10:00")))
+			.isEqualTo(LocalDate.of(2026, 10, 27));
+		assertThat(MarketDataService.lastExpectedCloseDay(java.time.LocalDateTime.parse("2026-10-27T14:09:59")))
+			.isEqualTo(LocalDate.of(2026, 10, 26));
+		// 週一早上 → 上週五；週六、週日 → 週五
+		assertThat(MarketDataService.lastExpectedCloseDay(java.time.LocalDateTime.parse("2026-10-26T09:00:00")))
+			.isEqualTo(LocalDate.of(2026, 10, 23));
+		assertThat(MarketDataService.lastExpectedCloseDay(java.time.LocalDateTime.parse("2026-10-24T20:00:00")))
+			.isEqualTo(LocalDate.of(2026, 10, 23));
+		assertThat(MarketDataService.lastExpectedCloseDay(java.time.LocalDateTime.parse("2026-10-25T20:00:00")))
+			.isEqualTo(LocalDate.of(2026, 10, 23));
+	}
+
+	/** 上市最新收盤 10/21（週三），10/27（週二）15:00 開機：補 22、23、26、27，跳過週末；26 是假日查不到就略過、不算失敗。 */
+	@Test
+	void backfillFillsMissingWeekdays() {
+		service.refreshPrices();
+		twse.dailyRequests.clear();
+		twse.dailyByDate.clear();
+		twse.dailyFailureOn.clear();
+		for (String day : new String[] { "20261022", "20261023", "20261027" }) {
+			twse.dailyByDate.put(LocalDate.parse(day, java.time.format.DateTimeFormatter.BASIC_ISO_DATE),
+					TwseParserTest.DAILY.replace("20261021", day));
+		}
+		int logsBefore = logCount("PRICES");
+
+		int days = serviceAt("2026-10-27T15:00:00+08:00").backfillMissing(java.time.Duration.ZERO);
+
+		assertThat(twse.dailyRequests).containsExactly(LocalDate.of(2026, 10, 22), LocalDate.of(2026, 10, 23),
+				LocalDate.of(2026, 10, 26), LocalDate.of(2026, 10, 27));
+		assertThat(days).isEqualTo(3);
+		assertThat(jdbc.queryForList("SELECT DISTINCT p.trade_date FROM stock_price p JOIN stock s ON s.id = p.stock_id "
+				+ "WHERE s.code = '0056' ORDER BY p.trade_date", LocalDate.class))
+			.containsExactly(LocalDate.of(2026, 10, 21), LocalDate.of(2026, 10, 22), LocalDate.of(2026, 10, 23),
+					LocalDate.of(2026, 10, 27));
+		assertThat(logCount("PRICES")).isEqualTo(logsBefore + 3);
+		// 上櫃一筆收盤價都沒有：不補（新安裝由「股票清單是空的」那條抓）
+		assertThat(twse.tpexDailyRequests).isEmpty();
+	}
+
+	/** 已經有最近一個應該有的收盤價：不查。 */
+	@Test
+	void backfillSkipsWhenUpToDate() {
+		service.refreshPrices();
+		twse.dailyRequests.clear();
+
+		assertThat(serviceAt("2026-10-21T20:00:00+08:00").backfillMissing(java.time.Duration.ZERO)).isZero();
+		assertThat(serviceAt("2026-10-22T09:00:00+08:00").backfillMissing(java.time.Duration.ZERO)).isZero();
+		assertThat(twse.dailyRequests).isEmpty();
+	}
+
+	/** 網路錯誤：記一筆失敗紀錄，這一邊不再往下查（不重試，等下次啟動或排程）；另一邊照補。 */
+	@Test
+	void backfillStopsMarketOnError() {
+		service.refreshPrices();
+		twse.tpexDaily = TwseParserTest.TPEX_DAILY;
+		service.refreshTpexPrices();
+		twse.dailyRequests.clear();
+		twse.dailyByDate.clear();
+		twse.dailyFailureOn.clear();
+		twse.tpexDailyRequests.clear();
+		// 往回 31 天是 10/23（週五），10/22 不查
+		twse.dailyFailureOn.put(LocalDate.of(2026, 10, 23), new IllegalStateException("連不上"));
+		int failedBefore = jdbc.queryForObject("SELECT COUNT(*) FROM price_update_log WHERE kind = 'PRICES' AND result <> '成功'",
+				Integer.class);
+
+		serviceAt("2026-11-23T15:00:00+08:00").backfillMissing(java.time.Duration.ZERO);
+
+		assertThat(twse.dailyRequests).containsExactly(LocalDate.of(2026, 10, 23));
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM price_update_log WHERE kind = 'PRICES' AND result <> '成功'",
+				Integer.class)).isEqualTo(failedBefore + 1);
+		// 上櫃最新 11/19（週四）→ 補 11/20、11/23
+		assertThat(twse.tpexDailyRequests).containsExactly(LocalDate.of(2026, 11, 20), LocalDate.of(2026, 11, 23));
+	}
+
+	/** 最多往回 31 天：最新收盤 10/21、12/15 開機，從 11/14 起補（週六，所以第一個查的是 11/16）。 */
+	@Test
+	void backfillAtMost31Days() {
+		service.refreshPrices();
+		twse.dailyRequests.clear();
+		twse.dailyByDate.clear();
+		twse.dailyFailureOn.clear();
+
+		serviceAt("2026-12-15T15:00:00+08:00").backfillMissing(java.time.Duration.ZERO);
+
+		assertThat(twse.dailyRequests.get(0)).isEqualTo(LocalDate.of(2026, 11, 16));
+		assertThat(twse.dailyRequests.get(twse.dailyRequests.size() - 1)).isEqualTo(LocalDate.of(2026, 12, 15));
+		assertThat(twse.dailyRequests).hasSize(22);
+	}
+
 
 	@Test
 	void refreshPricesCreatesStocksAndPrices() {

@@ -24,6 +24,8 @@ public enum CashMovementType {
 	LOAN_FEE("開辦費"),
 	STOCK_BUY("買進股票"),
 	STOCK_SELL("賣出股票"),
+	/** 減資退款（DR-105）：減資的退款存入交割戶，由減資交易自動記；和賣出一樣只是資金移動。 */
+	STOCK_REDUCTION("減資退款"),
 	DIVIDEND("配息");
 
 	private final String label;
@@ -36,9 +38,9 @@ public enum CashMovementType {
 		return label;
 	}
 
-	/** 買進、賣出股票：由股票交易自動記，要改請改交易。 */
+	/** 買進、賣出股票、減資退款：由股票交易自動記，要改請改交易。 */
 	public boolean isTrade() {
-		return this == STOCK_BUY || this == STOCK_SELL;
+		return this == STOCK_BUY || this == STOCK_SELL || this == STOCK_REDUCTION;
 	}
 
 	/** 借款的四種類型（含開辦費）：一定有所屬借款，從資金來源頁記，不在「記一筆現金異動」裡。 */

@@ -41,7 +41,7 @@ public class OverviewService {
 
 	/** 本月資金移動要列的類型（spec 第 2 節：只改變資產形式、不改變財富）。 */
 	private static final List<CashMovementType> FLOW_TYPES = List.of(CashMovementType.STOCK_BUY,
-			CashMovementType.STOCK_SELL, CashMovementType.LOAN_DISBURSEMENT, CashMovementType.LOAN_PRINCIPAL,
+			CashMovementType.STOCK_SELL, CashMovementType.STOCK_REDUCTION, CashMovementType.LOAN_DISBURSEMENT, CashMovementType.LOAN_PRINCIPAL,
 			CashMovementType.TRANSFER);
 
 	private static final YearMonth EARLIEST = YearMonth.of(2000, 1);
@@ -87,7 +87,7 @@ public class OverviewService {
 				assets.stockValue(), assets.cash(), debt, funding.weightedRatePercent(),
 				NetWorthCalculator.leveragePercent(debt, assets.totalAssets()).orElse(null), month,
 				month.isAfter(EARLIEST) ? month.minusMonths(1) : null, month.equals(current) ? null : month.plusMonths(1),
-				change, stocks.returnPercent(), loanNetGain, funding.account(), nextPayment(funding.loans()),
+				change, stocks.returnPercent(), stocks.annualized(), loanNetGain, funding.account(), nextPayment(funding.loans()),
 				assetRing(assets.stockValue(), assets.cash()), fundingRing(funding.loans(), netWorth),
 				holdingRing(stocks.holdings()), changeItems(change),
 				assets.reminders(), flows(month), stocks.holdings(), stocks.priceDate(),
@@ -145,10 +145,11 @@ public class OverviewService {
 
 	/** 淨資產變動拆解：利息、支出是減項，畫面顯示負數。 */
 	static List<ChangeItem> changeItems(MonthlyNetWorthChange c) {
-		return List.of(new ChangeItem("股價漲跌（帳面）", c.priceChange()), new ChangeItem("賣出損益", c.realized()),
-				new ChangeItem("配息（已扣二代健保）", c.dividends()), new ChangeItem("利息", c.interest().negate()),
-				new ChangeItem("存入", c.deposits()), new ChangeItem("支出", c.withdrawals().negate()),
-				new ChangeItem("餘額調整", c.adjustments()));
+		return List.of(new ChangeItem("股價漲跌（帳面）", c.priceChange(), false),
+				new ChangeItem("賣出損益", c.realized(), false),
+				new ChangeItem("配息（已扣二代健保）", c.dividends(), true),
+				new ChangeItem("利息", c.interest().negate(), true), new ChangeItem("存入", c.deposits(), true),
+				new ChangeItem("支出", c.withdrawals().negate(), true), new ChangeItem("餘額調整", c.adjustments(), true));
 	}
 
 	private static Slice slice(String label, BigDecimal amount, Segment s, String tone, LoanCard loan,

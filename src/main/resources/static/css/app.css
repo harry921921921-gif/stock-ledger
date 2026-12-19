@@ -370,6 +370,8 @@ details summary { cursor: pointer; color: var(--accent); }
 /* ---------- 圖表元件（設計文件 2026-11-26-terminal-style 第 5 節；位置由 Service 算好） ---------- */
 .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .small { font-size: 12px; }
+/* 表格裡放在主要文字下面的第二行（交易紀錄：類型、帳戶、證交稅；DR-099） */
+.cell-sub { display: block; color: var(--muted); font-size: 12px; }
 .text { color: var(--text); }
 .warn { color: var(--warn); }
 .call { color: var(--call); }
@@ -439,6 +441,11 @@ h3.sub { font-size: 13px; font-weight: 400; margin: 0 0 10px; }
 .call-details summary::-webkit-details-marker { display: none; }
 .call-details > div { margin-top: 8px; padding: 8px 12px; border: 1px solid #3A2210; background: var(--call-bg); font-size: 12px; }
 .call-details p { margin: 4px 0; }
+/* 追繳估算（DR-084）：兩個擇一的金額，左邊說明、右邊金額 */
+.call-details .topup { margin: 6px 0; padding: 4px 8px; border: 1px solid var(--line); }
+.call-details .topup-row { display: flex; justify-content: space-between; gap: 12px; }
+/* 質押股票表格：買進紀錄去哪裡找（DR-085） */
+.pledge-where ol { margin: 4px 0 4px 20px; padding: 0; }
 
 /* 半圓儀表（資金來源頁） */
 .gauge { display: flex; flex-wrap: wrap; gap: 18px 28px; align-items: center; }
@@ -495,3 +502,78 @@ h3.sub { font-size: 13px; font-weight: 400; margin: 0 0 10px; }
 	.two { grid-template-columns: 1fr; }
 	.summary { grid-template-columns: 1fr; }
 }
+
+/* 總資產走勢圖（DR-091）：總資產用資產藍、淨資產用淺色；線 2px、點 ≥ 8px（含外圈） */
+.trend-chart { display: grid; grid-template-columns: auto 1fr; gap: 8px; align-items: stretch; }
+.trend-chart svg { width: 100%; height: 220px; display: block; overflow: visible; }
+.trend-axis { display: flex; flex-direction: column; justify-content: space-between; text-align: right; }
+.trend-line { fill: none; stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.trend-line.trend-assets, .trend-key.trend-assets { stroke: var(--asset); color: var(--asset); }
+.trend-line.trend-net, .trend-key.trend-net { stroke: var(--asset-2); color: var(--asset-2); }
+.trend-dot { stroke: var(--surface); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.trend-dot.trend-assets { fill: var(--asset); }
+.trend-dot.trend-net { fill: var(--asset-2); }
+.trend-table { margin-top: 8px; }
+
+/* 用實際金額取代系統算的數字（DR-092）：灰色「系統算」、綠色「實際」；就地修改的小表單 */
+.amount-tag { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 4px; white-space: nowrap; }
+.amount-system { background: var(--surface-2); color: var(--muted); }
+.amount-actual { background: rgba(52, 211, 153, 0.14); color: var(--down); }
+/* 就地修改（DR-092 第 2 階段）：按鈕在數字那一列，表單在下面整列展開（detail-row） */
+.actual-toggle { min-height: 44px; min-width: 44px; white-space: nowrap; }
+.actual-panel { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: flex-end; padding: 14px 16px; text-align: left; }
+.actual-form { flex: 1 1 420px; }
+.actual-revert { flex: 0 0 auto; padding-bottom: 4px; }
+.actual-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.actual-row input { width: 120px; }
+.actual-row + .actual-row { margin-top: 6px; }
+.actual-row > label:first-child { min-width: 4.5em; }
+.actual-basis { border: none; padding: 0; margin: 10px 0; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.actual-basis .chip { font-size: 13px; padding: 4px 10px; border: 1px solid var(--line-strong); border-radius: 4px; cursor: pointer; }
+.actual-basis .chip:has(input:checked) { border-color: var(--accent); color: var(--accent); }
+.actual-basis input[type=radio] { accent-color: var(--accent); }
+.actual-basis input[type=text] { flex: 1 1 160px; }
+.actual-actions { display: flex; justify-content: flex-end; }
+
+/* 表格的展開列（DR-093）：持股的配息資訊，分三格 */
+.expand-toggle { background: none; border: none; color: var(--accent); cursor: pointer; font-size: 13px; min-width: 32px; min-height: 32px; padding: 4px 6px; }
+.expand-toggle:hover { color: var(--accent-hover); }
+.detail-row > td { background: var(--surface-2); padding: 0; }
+.detail-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; padding: 14px 16px; text-align: left; }
+.detail-grid > div { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.detail-label { font-size: 12px; color: var(--muted); }
+.detail-note { font-size: 12px; color: var(--muted); }
+.cash-short { color: var(--call); }
+.amount-estimate { background: transparent; color: var(--muted); border: 1px dashed var(--muted); }
+@media (max-width: 720px) { .detail-grid { grid-template-columns: 1fr; } }
+
+/* 持股股數對帳（DR-092 第 4 階段）：結果在對帳表單旁邊 */
+.share-check-result { flex: 1 1 320px; text-align: left; }
+.share-check-result p { margin: 0 0 6px; }
+.share-causes { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.principal-check { display: flex; flex-wrap: wrap; gap: 8px 24px; padding: 12px 14px; margin: 8px 0; background: var(--surface-2); border-radius: 6px; }
+.principal-check[hidden] { display: none; }
+
+/* 表格操作圖示（修改、作廢）：44px 觸控範圍、平常淡色，停留時才上色 */
+.icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; min-width: 36px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; vertical-align: middle; }
+.icon-btn:hover, .icon-btn:focus-visible { color: var(--accent); border-color: var(--line-strong); background: var(--surface-2); }
+.icon-danger:hover, .icon-danger:focus-visible { color: var(--call); }
+.icon-btn:disabled { opacity: 0.5; cursor: default; }
+.row-actions { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
+.row-actions form { display: inline-flex; margin: 0; }
+@media (pointer: coarse) { .icon-btn { width: 44px; height: 44px; } }
+
+/* 試算 · 報酬計算機（spec 5.7，DR-102）：只用 CSS 變數，手帳・薄荷主題（DR-076）會跟著換色 */
+.est-picker { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; }
+.est-picker > div { min-width: 160px; }
+.est-picker-field { flex: 1; max-width: 360px; }
+.est-picker label { margin-top: 0; }
+.est-notice { margin-top: 14px; }
+.est-facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; font-size: 13px; margin: 12px 0 0; }
+.est-facts dt { color: var(--muted); }
+.est-facts dd { margin: 0; font-family: var(--mono); }
+.est-facts dd.est-note { font-family: var(--sans); color: var(--muted); }
+.est-result { font-size: 15px; gap: 8px 16px; }
+.est-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 0 12px; }
+.disclaimer { border: 1px solid var(--warn); background: var(--warn-bg); color: var(--warn); padding: 10px 14px; font-size: 13px; margin: 16px 0; }
+.disclaimer strong { font-size: 14px; }

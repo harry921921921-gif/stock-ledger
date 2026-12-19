@@ -777,24 +777,6 @@ class OnboardingControllerTest {
 	}
 
 	/** 「帶入收盤價」：價格空白的列帶入證交所那天的收盤價並註明來源（假證交所，不連網路）。 */
-	@Test
-	@WithUserDetails(value = "ob-cy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
-	void wizardPledgePricesFillsClose() throws Exception {
-		twse.failure = null;
-		twse.monthly = """
-				{"stat":"OK","date":"20260701","title":"115年07月 00646 元大S&P500       各日成交資訊","fields":["日期","成交股數","成交金額","開盤價","最高價","最低價","收盤價","漲跌價差","成交筆數","註記"],"data":[["115/07/28","11,632,330","875,670,735","75.40","75.50","75.15","75.15","-1.05","4,829",""]]}
-				""";
-		MockHttpSession session = new MockHttpSession();
-		Long account = saveAccount(session, "玉山交割戶", "");
-		insertPledgeStocks();
-
-		mvc.perform(pledgePost("/welcome/loans/pledges", account, "").param("action", "prices").session(session))
-			.andExpect(redirectedUrl("/welcome/loans"));
-		mvc.perform(get("/welcome/loans").session(session))
-			.andExpect(content().string(containsString("name=\"newPledges[0].price\" value=\"75.15\"")))
-			.andExpect(content().string(containsString("證交所 2026-07-28 收盤價")));
-	}
-
 	/**
 	 * 先沒勾股票質押送出（例如欄位沒填完、畫回表單），質押股票列被拿掉；之後勾股票質押時仍要直接看到一列空白欄位，
 	 * 不能只剩「＋ 再加一檔」（使用者 2026-11-09 回報質押0728 因此漏記擔保股票）。
@@ -975,8 +957,8 @@ class OnboardingControllerTest {
 			.andExpect(content().string(containsString("一次買進")))
 			.andExpect(content().string(containsString("目前持有（不記得每次怎麼買）")))
 			.andExpect(content().string(containsString("開始記帳的日期")))
-			.andExpect(content().string(containsString("平均成本（含手續費，不記得填大概的）")))
-			.andExpect(content().string(containsString("券商 App 的庫存頁有「成本均價」；查不到就填今天的收盤價，報酬率會從今天開始算。")))
+			.andExpect(content().string(containsString("平均成本（含手續費，照庫存頁的成本均價）")))
+			.andExpect(content().string(containsString("照券商 App 庫存頁的「成本均價」填（沒質押的股票都看得到）；不要填收盤價，否則看不到你真正賺了多少。")))
 			.andExpect(content().string(containsString("從哪個交割戶扣款")))
 			.andExpect(content().string(containsString("手續費系統會自動算，和對帳單不同再到股票頁修改。")))
 			.andExpect(content().string(containsString("這筆錢從哪裡來？")))

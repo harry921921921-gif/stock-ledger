@@ -18,6 +18,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -37,7 +39,8 @@ import com.sideproject.stockledger.repository.StockRepository;
 import com.sideproject.stockledger.repository.StockSplitAnnouncementRepository;
 
 /**
- * 證交所與櫃買中心的股價與除權息（spec 7.1、DR-004、DR-024、DR-070）：週一到週五 14:10 抓一次，15:00 補抓沒拿到今天收盤價的那一邊（DR-071）；啟動時只在股票清單是空的才抓。
+ * 證交所與櫃買中心的股價與除權息（spec 7.1、DR-004、DR-024、DR-070）：週一到週五 14:10 抓一次，15:00 補抓沒拿到今天收盤價的那一邊（DR-071）；
+ * 啟動時股票清單是空的就全部抓，否則在背景補抓關機漏掉的收盤價（DR-083）。
  * 股價與除權息只從這裡來，不由 AI 抓價或猜數字（CLAUDE.md）。共用資料，沒有 user_id。
  * 抓不到（網路、格式）只寫紀錄、不丟例外，下次排程再試。
  */
@@ -77,13 +80,124 @@ public class MarketDataService {
 	}
 
 	/**
-	 * 啟動時只在股票清單還是空的（新安裝）才抓一次，不然要等到下一個平日 14:10 才能選股票（DR-070）；
-	 * 其他時候啟動不抓。測試關掉（app.market.enabled=false）。
+	 * 啟動時只在股票清單還是空的（新安裝）才全部抓一次，不然要等到下一個平日 14:10 才能選股票（DR-070）；
+	 * 已經有股票就在背景補抓關機那幾天漏掉的收盤價（DR-083），不拖慢啟動。測試關掉（app.market.enabled=false）。
+ * 排在其他啟動工作前面：配息、價格調整事件都要先有股票清單。
 	 */
 	@EventListener(ApplicationReadyEvent.class)
+	@Order(Ordered.HIGHEST_PRECEDENCE)
 	public void onStartup() {
-		if (enabled && stocks.count() == 0) {
+		if (!enabled) {
+			return;
+		}
+		if (stocks.count() == 0) {
 			refreshAll();
+			return;
+		}
+		Thread.ofVirtual().name("price-backfill").start(() -> {
+			try {
+				backfillMissing(BACKFILL_PAUSE);
+			}
+			catch (RuntimeException ex) {
+				log.warn("開機補抓收盤價失敗", ex);
+			}
+		});
+	}
+
+	/** 開機補抓最多往回幾天（DR-083）。 */
+	static final int BACKFILL_MAX_DAYS = 31;
+
+	/** 開機補抓每次查詢至少間隔多久：證交所太頻繁會暫時擋 IP（DR-083）。 */
+	static final java.time.Duration BACKFILL_PAUSE = java.time.Duration.ofSeconds(5);
+
+	/** 每天收盤價最晚 14:10 抓（DR-070）：平日這個時間以後，今天就該有收盤價。 */
+	private static final java.time.LocalTime CLOSE_FETCH_TIME = java.time.LocalTime.of(14, 10);
+
+	/** 最近一個應該有收盤價的平日：平日 14:10 以後是今天，否則是前一個平日（DR-083）。不認得國定假日，假日查不到會略過。 */
+	static LocalDate lastExpectedCloseDay(LocalDateTime now) {
+		LocalDate day = now.toLocalDate();
+		if (isWeekday(day) && !now.toLocalTime().isBefore(CLOSE_FETCH_TIME)) {
+			return day;
+		}
+		day = day.minusDays(1);
+		while (!isWeekday(day)) {
+			day = day.minusDays(1);
+		}
+		return day;
+	}
+
+	private static boolean isWeekday(LocalDate day) {
+		return day.getDayOfWeek() != java.time.DayOfWeek.SATURDAY && day.getDayOfWeek() != java.time.DayOfWeek.SUNDAY;
+	}
+
+	/**
+	 * 開機補抓漏掉的收盤價（spec 7.1-2、DR-083）：上市、上櫃分開看，最新收盤日早於最近一個應該有收盤價的平日，
+	 * 就從隔天起用「每日收盤行情」帶日期一天一天補，只補平日、最多往回 {@value #BACKFILL_MAX_DAYS} 天。
+	 * 假日查不到略過、不留紀錄；網路或格式錯誤記一筆失敗紀錄，那一邊就不往下查（不重試，等下次啟動或排程）。
+	 * 一筆收盤價都沒有的那一邊不補（新安裝由 {@link #onStartup} 的全部抓一次處理）。
+	 *
+	 * @param pause 每次查詢之間至少間隔多久（測試傳 0）
+	 * @return 補到收盤價的天數（兩邊加總）
+	 */
+	public int backfillMissing(java.time.Duration pause) {
+		LocalDate target = lastExpectedCloseDay(LocalDateTime.now(clock));
+		boolean[] requested = { false };
+		int days = backfillMarket(StockMarket.TWSE, PriceUpdateLog.PRICES, target, pause, requested,
+				date -> TwseParser.parseDailyQuotesOn(twse.dailyQuotesJson(date)));
+		days += backfillMarket(StockMarket.TPEX, PriceUpdateLog.TPEX_PRICES, target, pause, requested,
+				date -> TwseParser.parseTpexDailyQuotes(twse.tpexDailyQuotesJson(date)));
+		return days;
+	}
+
+	private int backfillMarket(StockMarket market, String kind, LocalDate target, java.time.Duration pause,
+			boolean[] requested, java.util.function.Function<LocalDate, List<TwseParser.DailyQuote>> fetch) {
+		Optional<LocalDate> latest = prices.findLatestTradeDateOf(market);
+		if (latest.isEmpty() || !latest.get().isBefore(target)) {
+			return 0;
+		}
+		LocalDate earliest = target.minusDays(BACKFILL_MAX_DAYS);
+		LocalDate day = latest.get().plusDays(1);
+		if (day.isBefore(earliest)) {
+			day = earliest;
+		}
+		int days = 0;
+		for (; !day.isAfter(target); day = day.plusDays(1)) {
+			if (!isWeekday(day)) {
+				continue;
+			}
+			if (requested[0] && !sleep(pause)) {
+				return days;
+			}
+			requested[0] = true;
+			List<TwseParser.DailyQuote> quotes;
+			try {
+				quotes = fetch.apply(day);
+			}
+			catch (RuntimeException ex) {
+				fail(kind, LocalDateTime.now(clock), ex);
+				return days;
+			}
+			if (quotes.isEmpty()) {
+				continue;
+			}
+			refreshQuotes(market, kind, () -> quotes);
+			days++;
+		}
+		return days;
+	}
+
+	/** 等一下再查下一天；被中斷（關機）就不再查。 */
+	private static boolean sleep(java.time.Duration pause) {
+		if (pause.isZero()) {
+			return true;
+		}
+		try {
+			Thread.sleep(pause);
+			return true;
+		}
+		catch (InterruptedException ex) {
+			Thread.currentThread().interrupt();
+			return false;
 		}
 	}
 
@@ -396,6 +510,85 @@ public class MarketDataService {
 			historyLog(now, date, 0, ex);
 		}
 		return Optional.ofNullable(found);
+	}
+
+	/**
+	 * 某檔股票某個月每天的收盤價（報酬計算機找第一個交易日，DR-102）：一定向官方抓（本機可能只有其中幾天），
+	 * 存進 stock_price（已有的不覆蓋），回傳收盤價大於 0 的日子、日期由小到大；那個月沒有成交回空。
+	 * 抓不到丟 {@link MarketDataUnavailableException}，讓呼叫端顯示「稍後再試」，不當成沒有資料。
+	 */
+	public List<TwseParser.DailyQuote> monthCloses(String stockCode, YearMonth month) {
+		Stock stock = stocks.findByCode(stockCode)
+			.orElseThrow(() -> new IllegalArgumentException("股票清單裡沒有 " + stockCode));
+		Long stockId = stock.getId();
+		List<TwseParser.DailyQuote> quotes;
+		try {
+			quotes = stock.getMarket() == StockMarket.TPEX
+					? TwseParser.parseTpexMonthlyQuotes(stockCode, twse.tpexMonthlyQuotesJson(stockCode, month))
+					: TwseParser.parseMonthlyQuotes(stockCode, twse.monthlyQuotesJson(stockCode, month));
+		}
+		catch (RuntimeException ex) {
+			historyLog(LocalDateTime.now(clock), month.atDay(1), 0, ex);
+			throw new MarketDataUnavailableException("抓不到 " + stockCode + " " + month + " 的收盤價", ex);
+		}
+		List<TwseParser.DailyQuote> valid = quotes.stream()
+			.filter(q -> q.close().signum() > 0)
+			.sorted(java.util.Comparator.comparing(TwseParser.DailyQuote::date))
+			.toList();
+		try {
+			newTransaction.executeWithoutResult(status -> {
+				for (TwseParser.DailyQuote q : valid) {
+					if (prices.findByStockIdAndTradeDate(stockId, q.date()).isEmpty()) {
+						prices.save(StockPrice.of(stockId, q.date(), q.close()));
+					}
+				}
+			});
+		}
+		catch (RuntimeException ex) {
+			// 存不進去（例如和排程同時寫入）：抓到的價格仍然可用
+			log.warn("{} {} 的收盤價存不進去", stockCode, month, ex);
+		}
+		return valid;
+	}
+
+	/**
+	 * 證交所每日收盤行情某一天的全部上市收盤價（上市 ETF 2010 年以前的起點，DR-104；最早 2004-02-11）。
+	 * 休市（「很抱歉，沒有符合條件的資料!」）回空；抓不到丟 {@link MarketDataUnavailableException}。不存進資料庫。
+	 */
+	public Optional<List<TwseParser.DailyQuote>> dayQuotes(LocalDate date) {
+		List<TwseParser.DailyQuote> quotes;
+		try {
+			quotes = TwseParser.parseDailyQuotesOn(twse.dailyQuotesJson(date));
+		}
+		catch (RuntimeException ex) {
+			historyLog(LocalDateTime.now(clock), date, 0, ex);
+			throw new MarketDataUnavailableException("抓不到 " + date + " 的每日收盤行情", ex);
+		}
+		return quotes.isEmpty() ? Optional.empty() : Optional.of(quotes);
+	}
+
+	/** 本機已有的某天收盤價；沒有就回空，不向官方請求。 */
+	public Optional<BigDecimal> storedClose(String stockCode, LocalDate date) {
+		return stocks.findByCode(stockCode)
+			.flatMap(s -> prices.findByStockIdAndTradeDate(s.getId(), date))
+			.map(StockPrice::getClosePrice);
+	}
+
+	/** 存一筆收盤價（已有的不覆蓋）；存不進去只記 log，抓到的價格仍然可用。 */
+	public void storeClose(String stockCode, TwseParser.DailyQuote quote) {
+		if (quote.close().signum() <= 0) {
+			return;
+		}
+		try {
+			newTransaction.executeWithoutResult(status -> stocks.findByCode(stockCode).ifPresent(s -> {
+				if (prices.findByStockIdAndTradeDate(s.getId(), quote.date()).isEmpty()) {
+					prices.save(StockPrice.of(s.getId(), quote.date(), quote.close()));
+				}
+			}));
+		}
+		catch (RuntimeException ex) {
+			log.warn("{} {} 的收盤價存不進去", stockCode, quote.date(), ex);
+		}
 	}
 
 	private void historyLog(LocalDateTime now, LocalDate date, int count, RuntimeException ex) {

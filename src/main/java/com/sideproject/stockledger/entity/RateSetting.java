@@ -95,10 +95,10 @@ public class RateSetting {
 		return rate;
 	}
 
-	/** 某一筆質押的維持率提醒線或追繳線版本（1.5 = 150%）。只新增、不修改。 */
+	/** 某一筆質押的維持率提醒線、追繳線或補繳目標版本（1.5 = 150%）。只新增、不修改。 */
 	public static RateSetting loanThreshold(Long userId, Long loanId, RateKind kind, BigDecimal ratio,
 			LocalDate effectiveDate, LocalDateTime now) {
-		if (kind != RateKind.MAINTENANCE_WARN && kind != RateKind.MAINTENANCE_CALL) {
+		if (kind != RateKind.MAINTENANCE_WARN && kind != RateKind.MAINTENANCE_CALL && kind != RateKind.MAINTENANCE_TOPUP) {
 			throw new IllegalArgumentException("kind 要是維持率門檻");
 		}
 		RateSetting rate = loanRate(userId, loanId, ratio, effectiveDate, now);

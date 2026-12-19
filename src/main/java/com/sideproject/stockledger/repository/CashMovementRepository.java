@@ -1,6 +1,7 @@
 package com.sideproject.stockledger.repository;
 
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -40,6 +41,9 @@ public interface CashMovementRepository extends Repository<CashMovement, Long> {
 	List<CashMovement> searchNote(@Param("userId") Long userId, @Param("pattern") String pattern);
 
 	Optional<CashMovement> findByIdAndUserId(Long id, Long userId);
+
+	/** 一次讀好幾筆（全部異動頁並列系統算的金額用，DR-092）；只會讀到這個使用者的。 */
+	List<CashMovement> findByUserIdAndIdIn(Long userId, Collection<Long> ids);
 
 	/** 這個固定項目這一期是否已經產生過異動（含作廢的）：固定金額的項目作廢後不再自動補。 */
 	boolean existsByUserIdAndRecurringItemIdAndPeriod(Long userId, Long recurringItemId, LocalDate period);
@@ -87,7 +91,8 @@ public interface CashMovementRepository extends Repository<CashMovement, Long> {
 			+ "com.sideproject.stockledger.entity.CashMovementType.LOAN_PRINCIPAL, "
 			+ "com.sideproject.stockledger.entity.CashMovementType.LOAN_INTEREST, "
 			+ "com.sideproject.stockledger.entity.CashMovementType.STOCK_BUY, "
-			+ "com.sideproject.stockledger.entity.CashMovementType.STOCK_SELL)")
+			+ "com.sideproject.stockledger.entity.CashMovementType.STOCK_SELL, "
+			+ "com.sideproject.stockledger.entity.CashMovementType.STOCK_REDUCTION)")
 	Optional<LocalDate> findEarliestDate(@Param("userId") Long userId, @Param("accountId") Long accountId,
 			@Param("excludeId") Long excludeId);
 

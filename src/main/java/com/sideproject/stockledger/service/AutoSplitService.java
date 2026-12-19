@@ -41,6 +41,9 @@ public class AutoSplitService {
 	/** 只處理恢復買賣日在這天（含）以後的公告；更早的分割使用者已經手動記過（spec 4.2-9「起點」）。 */
 	public static final String SINCE = "2026-11-26";
 
+	/** 反分割只自動記恢復買賣日在這天（含）以後的公告（DR-105）；更早的使用者可能已經手動記過。 */
+	public static final String REVERSE_SINCE = "2026-12-19";
+
 	/** 「已經有分割」往前、往後找幾天的分割交易。 */
 	private static final int NEARBY_DAYS = 7;
 
@@ -56,12 +59,16 @@ public class AutoSplitService {
 	private final TransactionTemplate transaction;
 	private final Clock clock;
 	private final LocalDate since;
+	private final LocalDate reverseSince;
 
-	/** @param since 起點，預設 {@link #SINCE}；設定成屬性是為了測試能用過去的日期（記分割的日期不能晚於今天）。 */
+	/**
+	 * @param reverseSince 反分割的起點，預設 {@link #REVERSE_SINCE}
+	 * @param since 起點，預設 {@link #SINCE}；設定成屬性是為了測試能用過去的日期（記分割的日期不能晚於今天）。 */
 	public AutoSplitService(StockSplitAnnouncementRepository announcements, AutoSplitRecordRepository records,
 			StockRepository stocks, TradeRepository tradeRepository, TradeService trades, StockSplitService splits,
 			CurrentUser currentUser, TransactionTemplate transaction, Clock clock,
-			@Value("${app.auto-split.since:" + SINCE + "}") LocalDate since) {
+			@Value("${app.auto-split.since:" + SINCE + "}") LocalDate since,
+			@Value("${app.auto-split.reverse-since:" + REVERSE_SINCE + "}") LocalDate reverseSince) {
 		this.announcements = announcements;
 		this.records = records;
 		this.stocks = stocks;
@@ -73,6 +80,7 @@ public class AutoSplitService {
 		this.transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
 		this.clock = clock;
 		this.since = since;
+		this.reverseSince = reverseSince;
 	}
 
 	/**
@@ -142,19 +150,28 @@ public class AutoSplitService {
 		if (trades.heldOn(stock.getCode(), a.getResumeDate()).shares() != heldBefore) {
 			// 記分割會把恢復買賣當天的交易一起乘上比例（DR-058 是「那天（含）以前」），當天買賣的股數已經是分割後的
 			records.saveAndFlush(AutoSplitRecord.of(userId, a.getId(), AutoSplitOutcome.NEEDS_USER, null,
-					"恢復買賣當天（" + a.getResumeDate() + "）有這檔的交易，系統不確定那筆股數是分割前還是分割後，請自己記分割", now));
+					"恢復買賣當天（" + a.getResumeDate() + "）有這檔的交易，系統不確定那筆股數是" + a.getKind().label() + "前還是後，請自己記", now));
 			return AutoSplitOutcome.NEEDS_USER;
 		}
-		Trade split = splits.record(new SplitForm(a.getResumeDate(), stock.getCode(), a.getRatio().intValueExact()));
+		boolean reverse = a.getKind() == SplitKind.REVERSE_SPLIT;
+		int ratio = reverse ? SplitRatioCalculator.reverseWhole(a.getRatio()).orElseThrow() : a.getRatio().intValueExact();
+		Trade split = splits.record(new SplitForm(a.getResumeDate(), stock.getCode(), ratio, reverse)).trade();
 		records.saveAndFlush(
 				AutoSplitRecord.of(userId, a.getId(), AutoSplitOutcome.RECORDED, split.getId(), null, now));
 		return AutoSplitOutcome.RECORDED;
 	}
 
-	/** 反分割、比例不是 2～100 的整數：系統記不了（手動記分割也一樣限制，DR-058）。 */
-	private static Optional<String> cannotAutoRecord(StockSplitAnnouncement a) {
+	/** 比例不是 2～100 的整數、反分割在起點以前：系統不自動記（手動記也一樣限制，DR-058、DR-105）。 */
+	private Optional<String> cannotAutoRecord(StockSplitAnnouncement a) {
 		if (a.getKind() == SplitKind.REVERSE_SPLIT) {
-			return Optional.of("反分割（好幾股併成一股）系統還不支援");
+			if (a.getResumeDate().isBefore(reverseSince)) {
+				return Optional.of("反分割請用「分割／反分割」表單自己記");
+			}
+			if (SplitRatioCalculator.reverseWhole(a.getRatio()).isEmpty()) {
+				return Optional.of("1 股變 " + a.getRatio().stripTrailingZeros().toPlainString()
+						+ " 股，系統只能記 2～100 股併一股");
+			}
+			return Optional.empty();
 		}
 		BigDecimal ratio = a.getRatio();
 		if (!SplitRatioCalculator.isAutoRecordable(ratio)) {
@@ -170,7 +187,7 @@ public class AutoSplitService {
 		LocalDate to = a.getResumeDate().plusDays(NEARBY_DAYS);
 		return tradeRepository.findByUserIdAndVoidedFalse(userId)
 			.stream()
-			.anyMatch(t -> t.getType() == TradeType.SPLIT && t.getStockId().equals(stockId)
+			.anyMatch(t -> (t.getType() == TradeType.SPLIT || t.getType() == TradeType.REVERSE_SPLIT) && t.getStockId().equals(stockId)
 					&& !t.getTradeDate().isBefore(from) && !t.getTradeDate().isAfter(to));
 	}
 

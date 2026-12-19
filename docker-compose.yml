@@ -24,7 +24,8 @@ services:
     ports:
       - "127.0.0.1:3307:3306"
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${DB_ROOT_PASSWORD}"]
+      # 密碼不放在指令列（DR-097）：$$ 讓 compose 不替換，容器執行時才從自己的環境變數讀；MYSQL_PWD 不會出現在 ps 裡
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_ROOT_PASSWORD\" mysqladmin ping -h localhost -u root"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -59,6 +60,8 @@ services:
         condition: service_healthy
     environment:
       MYSQL_PWD: ${DB_ROOT_PASSWORD}
+      # 備份檔的加密密碼（spec 7.3-9、DR-080）。沒設就不備份（不存明文）；這裡不設成必填，因為雲端版不跑備份容器
+      BACKUP_PASSPHRASE: ${BACKUP_PASSPHRASE:-}
       DB_HOST: db
       DB_NAME: stock_manager
       BACKUP_KEEP: ${BACKUP_KEEP:-30}

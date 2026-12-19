@@ -70,14 +70,28 @@
 							<span class="mono big call" th:text="${a.dropToCallPercent() != null} ? |−${a.dropToCallPercent()}%| : '已低於'">−15.44%</span></div>
 					</div>
 				</div>
-			</div>		</section>
+			</div>
+			<!--/* 以股票看（C3，DR-090）：只有這一檔跌、其他不動時，跌破哪個價格整戶會到提醒線、追繳線。數字由 LoanService 算好。 */-->
+			<table class="table stock-triggers" th:if="${!#lists.isEmpty(a.byStock())}">
+				<caption class="muted small">只有這一檔跌（其他不動）：跌破這個價格整戶會到提醒線、追繳線。用收盤價估算，以券商通知為準。</caption>
+				<thead><tr><th>擔保股票</th><th class="num">收盤</th><th class="num">到提醒線</th><th class="num">到追繳線</th></tr></thead>
+				<tbody>
+				<tr th:each="s : ${a.byStock()}">
+					<td th:text="${s.label()}">0050 元大台灣50</td>
+					<td class="num mono" th:text="${#numbers.formatDecimal(s.price(), 1, 'COMMA', 2, 'POINT')}">90.30</td>
+					<td class="num mono warn" th:text="${s.neverWarn()} ? '跌到 0 也不會' : (${s.warnPrice() != null} ? |跌破 ${#numbers.formatDecimal(s.warnPrice(), 1, 'COMMA', 2, 'POINT')}（−${s.warnDropPercent()}%）| : '已低於')">跌破 86.37（−4.35%）</td>
+					<td class="num mono call" th:text="${s.neverCall()} ? '跌到 0 也不會' : (${s.callPrice() != null} ? |跌破 ${#numbers.formatDecimal(s.callPrice(), 1, 'COMMA', 2, 'POINT')}（−${s.callDropPercent()}%）| : '已低於')">跌破 65.41（−27.57%）</td>
+				</tr>
+				</tbody>
+			</table>
+		</section>
 
 		<p class="muted" th:if="${#lists.isEmpty(v.loans())}">還沒有借款。</p>
 
 
 		<section class="account-grid">
 			<!--/* 借款小卡片（使用者 2026-12-03）：收合時只看下一次要還的金額與日期，點開看完整資訊；順序由 LoanService 依還款日排好 */-->
-			<details class="account-card loan-fold" th:each="c : ${v.loans()}" th:id="|loan-${c.id()}|">
+			<details class="account-card loan-fold" th:each="c : ${v.loans()}" th:id="|loan-${c.id()}|" th:open="${checkLoan == c.id()}">
 				<summary class="loan-summary">
 					<strong th:text="${c.name()}">土銀信貸</strong>
 					<span class="badge" th:if="${c.paidOff()}">已還清</span>
@@ -96,7 +110,12 @@
 				<p class="alert" th:if="${c.dueSoon()}" th:classappend="${c.daysToDue() < 0} ? 'alert-error' : 'alert-warning'"
 						th:text="${c.daysToDue() < 0} ? |已經過期，到期日是 ${c.dueDate()}，請記得還本或改到期日（展延）| : |${c.dueDate()} 到期（還有 ${c.daysToDue()} 天）|">2027-07-28 到期（還有 10 天）</p>
 				<dl class="loan-facts">
-					<dt>剩餘本金</dt><dd th:text="${@money.plain(c.remaining())}">400,000</dd>
+					<dt>剩餘本金</dt><dd><span th:text="${@money.plain(c.remaining())}">400,000</span>
+						<!--/* 剩餘本金對帳（DR-092 第 3 階段）：和銀行 App 比，展開在下面 */-->
+						<button type="button" class="btn-link expand-toggle actual-toggle" data-closed-text="對帳" data-open-text="收合"
+								th:with="open=${checkLoan == c.id()}"
+								th:attr="aria-controls=|principal-check-${c.id()}|,aria-expanded=${open},aria-label=|${open ? '收合' : '展開'} ${c.name()} 剩餘本金對帳|"
+								th:text="${open} ? '收合' : '對帳'">對帳</button></dd>
 					<dt>年利率</dt><dd th:text="|${c.ratePercent()}%|">2.50%</dd>
 					<dt>本月利息</dt><dd th:text="${@money.plain(c.monthInterest())}">834</dd>
 					<dt>累計已付利息</dt><dd th:text="${@money.plain(c.paidInterest())}">0</dd>
@@ -121,6 +140,41 @@
 					</th:block>
 					<dt>往來帳戶</dt><dd th:text="${c.payAccountName()}">土銀帳戶</dd>
 				</dl>
+				<div class="principal-check" th:id="|principal-check-${c.id()}|" th:hidden="${checkLoan != c.id()}">
+					<form method="get" th:action="@{/funding} + |#loan-${c.id()}|" class="actual-form">
+						<input type="hidden" name="check" th:value="${c.id()}">
+						<div class="actual-row">
+							<label th:for="|bank-remaining-${c.id()}|">銀行 App 的剩餘本金</label>
+							<input th:id="|bank-remaining-${c.id()}|" name="bankRemaining" type="text" inputmode="numeric" class="mono"
+									th:value="${checkLoan == c.id()} ? ${checkInput} : ''" required>
+							<button type="submit" class="btn btn-secondary">對帳</button>
+						</div>
+					</form>
+					<div class="share-check-result" th:if="${checkLoan == c.id()}" aria-live="polite">
+						<p class="alert alert-error" th:if="${principalCheckError != null}" th:text="${principalCheckError}">請填銀行 App 上的剩餘本金</p>
+						<th:block th:if="${principalCheck != null}" th:with="k=${principalCheck}">
+							<p th:if="${k.matches()}"><span class="amount-tag amount-actual">一樣</span>
+								<span th:text="|帳上和銀行都是 ${@money.plain(k.bank())} 元|">帳上和銀行都是 400,000 元</span></p>
+							<th:block th:unless="${k.matches()}">
+								<p><strong th:text="${k.lowerAtBank()} ? |銀行比帳上少 ${@money.plain(k.gap())} 元| : |銀行比帳上多 ${@money.plain(k.gap())} 元|">銀行比帳上少 6,266 元</strong>
+									<span class="muted small" th:text="|（帳上 ${@money.plain(k.ledger())}、銀行 ${@money.plain(k.bank())}）|">（帳上 400,000、銀行 393,734）</span></p>
+								<p class="muted small">系統不會自動補一筆調整，請補上漏記或改正記錯的那一筆：</p>
+								<ul class="share-causes">
+									<th:block th:if="${k.lowerAtBank()}">
+										<li th:if="${k.repayable()}">漏記了一次還本：
+											<a th:href="@{/funding/{id}/repay(id=${c.id()},amount=${k.gap()})}" th:text="|記一筆還本 ${@money.plain(k.gap())} 元|">記一筆還本 6,266 元</a></li>
+										<li th:if="${k.settle()}">漏記了一次還款：
+											<a th:href="@{/funding/{id}/settle(id=${c.id()})}">還款／到期處理</a></li>
+									</th:block>
+									<li th:if="${!k.lowerAtBank() and k.redrawable()}">漏記了一次再動撥：
+										<a th:href="@{/funding/{id}/redraw(id=${c.id()},amount=${k.gap()})}" th:text="|記一筆再動撥 ${@money.plain(k.gap())} 元|">記一筆再動撥 6,266 元</a></li>
+									<li><span th:text="${k.monthlyFixed()} ? '每期本金和銀行的分法不一樣，或某一筆還本記錯：' : '某一筆還本記錯或記重複：'">每期本金和銀行的分法不一樣，或某一筆還本記錯：</span>
+										<a th:href="@{/assets/movements(loan=${c.id()})}">看紀錄，逐筆改成實際金額</a></li>
+								</ul>
+							</th:block>
+						</th:block>
+					</div>
+				</div>
 				<!--/* 借款值不值得：投資賺到和已付利息比，賺贏利息就算符合預期（2026-10-23 使用者決定） */-->
 				<div class="worth" th:classappend="|worth-${#strings.toLowerCase(c.verdict())}|">
 					<p class="worth-verdict" th:switch="${c.verdict()}">
@@ -171,11 +225,12 @@
 							<dd th:if="${c.maintenancePercent() != null}"
 									th:text="|${c.maintenancePercent()}%（單筆參考）|">165.00%（單筆參考）</dd>
 							<dt>提醒線／追繳線</dt><dd th:text="|${c.warnPercent()}% ／ ${c.callPercent()}%|">150% ／ 130%</dd>
+							<dt>補繳目標</dt><dd th:text="|${c.topUpPercent()}%|">166%</dd>
 						</th:block>
 					</dl>
 					<p class="muted" th:if="${c.collateralReleased()}">已還清，擔保股票已解除質押</p>
 					<details class="card-details">
-						<summary>設定擔保股票、維持率門檻</summary>
+						<summary>設定擔保股票、維持率門檻（提醒線、追繳線、補繳目標）</summary>
 						<form class="inline-form" method="post" th:action="@{/funding/{id}/collateral(id=${c.id()})}">
 							<input type="text" name="stockCode" maxlength="10" placeholder="股票代號" required
 									th:attr="aria-label=|${c.name()} 的擔保股票代號|">
@@ -188,12 +243,21 @@
 									th:value="${c.warnPercent()}" th:attr="aria-label=|${c.name()} 的提醒線（%）|">
 							<input type="number" name="callPercent" min="1" max="1000" step="0.01" required
 									th:value="${c.callPercent()}" th:attr="aria-label=|${c.name()} 的追繳線（%）|">
+							<input type="number" name="topUpPercent" min="1" max="1000" step="0.01" required
+									th:value="${c.topUpPercent()}" th:attr="aria-label=|${c.name()} 的補繳目標（%）|">
 							<button type="submit" class="btn btn-secondary" data-busy-text="儲存中…">儲存門檻（%）</button>
 						</form>
 					</details>
 				</th:block>
 				<p class="card-actions">
-					<a th:href="@{/funding/{id}/edit(id=${c.id()})}">修改</a> ·
+					<span class="row-actions">
+						<a th:replace="~{fragments/icons :: edit(@{/funding/{id}/edit(id=${c.id()})}, ${c.name()})}"></a>
+						<form method="post" th:action="@{/funding/{id}/void(id=${c.id()})}"
+								data-confirm="確定要作廢這筆借款嗎？它的撥款、還本、利息紀錄都會一起作廢，但會留下紀錄。" data-reason-prompt="作廢原因（可不填）：">
+							<input type="hidden" name="reason">
+							<button th:replace="~{fragments/icons :: void(${c.name()})}"></button>
+						</form>
+					</span>
 					<a th:href="@{/funding/{id}/rate(id=${c.id()})}">新增利率</a> ·
 					<!--/* 還沒還清的股票質押（到期一次還本金＋利息、每月繳息到期還本）用「還款／到期處理」取代「還本」（DR-054） */-->
 					<a th:href="@{/funding/{id}/settle(id=${c.id()})}" th:if="${c.settle()}">還款／到期處理</a>
@@ -201,12 +265,6 @@
 					<th:block th:if="${c.pledge() and c.monthlyPayment() == null}"> · <a th:href="@{/funding/{id}/redraw(id=${c.id()})}">再動撥</a></th:block> ·
 					<a th:href="@{/assets/movements(loan=${c.id()})}">看紀錄</a>
 				</p>
-				<form class="inline-form" method="post" th:action="@{/funding/{id}/void(id=${c.id()})}"
-						data-confirm="確定要作廢這筆借款嗎？它的撥款、還本、利息紀錄都會一起作廢，但會留下紀錄。">
-					<input type="text" name="reason" maxlength="200" placeholder="作廢原因（可不填）"
-							th:attr="aria-label=|作廢 ${c.name()} 的原因|">
-					<button type="submit" class="btn btn-secondary" data-busy-text="作廢中…">作廢借款</button>
-				</form>
 			</details>
 		</section>
 	</main>

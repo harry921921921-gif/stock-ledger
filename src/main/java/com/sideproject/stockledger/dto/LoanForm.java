@@ -26,10 +26,11 @@ import com.sideproject.stockledger.entity.RepaymentMethod;
  * @param monthlyPayment    每月固定還款：銀行每月扣款金額（整數元）
  * @param fee               開辦費、手續費（選填，整數元）
  * @param collateral        股票質押：勾選的擔保持股
- * @param warnPercent       股票質押：維持率提醒線（%，選填；沒填用 150）
- * @param callPercent       股票質押：維持率追繳線（%，選填；沒填用 130）
+ * @param warnPercent       股票質押：維持率提醒線（%，選填；沒填用設定頁的預設值，DR-086）
+ * @param callPercent       股票質押：維持率追繳線（%，選填；沒填用設定頁的預設值）
  * @param newPledges        股票質押：還沒記在系統裡的質押股票；存檔時記成期初持股並設成擔保（設計文件 2026-11-04-pledged-stocks 6）
  * @param bankRemaining     每月固定還款：銀行 App 的剩餘本金（選填，整數元，只有引導用）；和系統算的不同時存檔時校正最近一期（DR-065）
+ * @param topUpPercent      股票質押：補繳目標（%，選填；沒填用設定頁的預設值，DR-084）
  */
 public record LoanForm(
 		String name,
@@ -53,11 +54,23 @@ public record LoanForm(
 		BigDecimal warnPercent,
 		BigDecimal callPercent,
 		List<NewPledgeLine> newPledges,
-		BigDecimal bankRemaining) {
+		BigDecimal bankRemaining,
+		BigDecimal topUpPercent) {
 
 	public LoanForm {
 		collateral = collateral == null ? List.of() : collateral;
 		newPledges = newPledges == null ? List.of() : newPledges;
+	}
+
+	/** 沒有「補繳目標」的寫法（v1.35 以前的欄位；沒填就用設定頁的預設值，DR-084）。 */
+	public LoanForm(String name, LoanType type, String bank, LoanOrigin origin, BigDecimal originalAmount,
+			LocalDate startDate, BigDecimal startPrincipal, BigDecimal annualRatePercent, Long disburseAccountId,
+			Long payAccountId, Integer payDay, Integer remainingPeriods, YearMonth firstPeriod, LocalDate dueDate,
+			RepaymentMethod repaymentMethod, BigDecimal monthlyPayment, BigDecimal fee, List<CollateralPick> collateral,
+			BigDecimal warnPercent, BigDecimal callPercent, List<NewPledgeLine> newPledges, BigDecimal bankRemaining) {
+		this(name, type, bank, origin, originalAmount, startDate, startPrincipal, annualRatePercent, disburseAccountId,
+				payAccountId, payDay, remainingPeriods, firstPeriod, dueDate, repaymentMethod, monthlyPayment, fee,
+				collateral, warnPercent, callPercent, newPledges, bankRemaining, null);
 	}
 
 	/** 沒有「銀行 App 的剩餘本金」的寫法（資金來源頁、2026-11-21 以前的欄位）。 */
@@ -75,7 +88,7 @@ public record LoanForm(
 	public LoanForm withoutBankRemaining() {
 		return new LoanForm(name, type, bank, origin, originalAmount, startDate, startPrincipal, annualRatePercent,
 				disburseAccountId, payAccountId, payDay, remainingPeriods, firstPeriod, dueDate, repaymentMethod,
-				monthlyPayment, fee, collateral, warnPercent, callPercent, newPledges, null);
+				monthlyPayment, fee, collateral, warnPercent, callPercent, newPledges, null, topUpPercent);
 	}
 
 	/** 沒有「還沒記在系統裡的質押股票」的寫法（2026-11-04 以前的欄位）。 */
