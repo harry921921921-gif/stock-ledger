@@ -22,6 +22,7 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 import com.sideproject.stockledger.dto.AllocationLine;
 import com.sideproject.stockledger.dto.DividendForm;
 import com.sideproject.stockledger.dto.CorporateActionResult;
+import com.sideproject.stockledger.dto.ReductionForm;
 import com.sideproject.stockledger.dto.SplitForm;
 import com.sideproject.stockledger.dto.TradeForm;
 import com.sideproject.stockledger.entity.ActualBasis;
@@ -36,6 +37,7 @@ import com.sideproject.stockledger.service.LoanService;
 import com.sideproject.stockledger.service.ShareCheckService;
 import com.sideproject.stockledger.service.SplitAlertService;
 import com.sideproject.stockledger.service.StockSettingService;
+import com.sideproject.stockledger.service.CapitalReductionService;
 import com.sideproject.stockledger.service.StockSplitService;
 import com.sideproject.stockledger.service.TradeService;
 import com.sideproject.stockledger.service.TradeValidationException;
@@ -51,6 +53,7 @@ public class StockController {
 	private static final String DIVIDEND_FORM = "stocks/dividend-form";
 
 	private static final String SPLIT_FORM = "stocks/split-form";
+	private static final String REDUCTION_FORM = "stocks/reduction-form";
 
 	private final TradeService trades;
 	private final LoanService loans;
@@ -61,10 +64,12 @@ public class StockController {
 	private final AutoSplitService autoSplits;
 	private final SplitAlertService splitAlerts;
 	private final ShareCheckService shareChecks;
+	private final CapitalReductionService reductions;
 
 	public StockController(TradeService trades, LoanService loans, CashAccountService accounts, FormTokens tokens,
 			StockSettingService stockSettings, StockSplitService splits, AutoSplitService autoSplits, SplitAlertService splitAlerts,
-			ShareCheckService shareChecks) {
+			ShareCheckService shareChecks, CapitalReductionService reductions) {
+		this.reductions = reductions;
 		this.shareChecks = shareChecks;
 		this.splitAlerts = splitAlerts;
 		this.autoSplits = autoSplits;
@@ -351,6 +356,58 @@ public class StockController {
 				: "已記錄分割：" + form.stockCode() + " 一股變 " + form.ratio() + " 股（增加 "
 						+ String.format("%,d", saved.trade().getShares()) + " 股，擔保股數也一起乘上 " + form.ratio() + "）");
 		return "redirect:/stocks";
+	}
+
+	// ---------- 減資（DR-105） ----------
+
+	@GetMapping("/stocks/reduction")
+	public String reductionForm(@RequestParam(required = false) String code,
+			@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date, Model model,
+			HttpSession session) {
+		// 從減資提醒點進來會帶代號與恢復買賣日
+		model.addAttribute("form", new ReductionForm(date == null ? trades.today() : date, code, null, null, null));
+		model.addAttribute("formToken", tokens.issue(session));
+		return REDUCTION_FORM;
+	}
+
+	@PostMapping("/stocks/reduction")
+	public String recordReduction(@ModelAttribute("form") ReductionForm form, BindingResult result,
+			@RequestParam(required = false) String formToken, HttpSession session, Model model,
+			RedirectAttributes redirect) {
+		if (result.hasErrors()) {
+			model.addAttribute("formToken", formToken);
+			return REDUCTION_FORM;
+		}
+		if (!tokens.consume(session, formToken)) {
+			redirect.addFlashAttribute("message", "這個表單已經送出過或已失效，沒有重複新增；請在下方確認");
+			return "redirect:/stocks";
+		}
+		CorporateActionResult saved;
+		try {
+			saved = reductions.record(form);
+		}
+		catch (TradeValidationException ex) {
+			tokens.restore(session, formToken);
+			result.reject("invalid", ex.getMessage());
+			model.addAttribute("formToken", formToken);
+			return REDUCTION_FORM;
+		}
+		catch (RuntimeException ex) {
+			tokens.restore(session, formToken);
+			throw ex;
+		}
+		String shares = "已記錄 " + form.stockCode() + " 減資：" + String.format("%,d", saved.sharesBefore()) + " 股變 "
+				+ String.format("%,d", saved.sharesAfter()) + " 股";
+		redirect.addFlashAttribute("message", saved.accountName() == null ? shares + "，沒有退款"
+				: shares + "，退款 " + String.format("%,d", saved.refund().longValueExact()) + " 元進" + saved.accountName());
+		return "redirect:/stocks";
+	}
+
+	/** 減資提醒的「我已處理」（DR-105）：之後這筆減資不再提醒。 */
+	@PostMapping("/stocks/reduction-alerts/dismiss")
+	public String dismissReductionAlert(@RequestParam Long eventId) {
+		reductions.dismissAlert(eventId);
+		return "redirect:/";
 	}
 
 	/** 跌幅提醒的「不是分割」（DR-072）：之後這檔這天不再提醒。 */

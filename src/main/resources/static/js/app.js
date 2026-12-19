@@ -44,6 +44,7 @@ document.addEventListener('submit', function (event) {
 // 只在 #cycle 是其中之一時顯示；沒寫 data-show-source 時看 #type（記一筆現金異動）。
 // 來源也可以是一組 radio（name="repaymentMethod"，看選中的那個）或 checkbox（勾了是它的 value，沒勾是空字串）。
 // 隱藏的欄位同時設 disabled，表單送出時就不會帶上切換前選的舊值。
+// data-show-for=">0" 表示來源是數字、大於 0 才顯示（減資的退款帳戶，DR-105）。
 // 沒有 JavaScript 時所有欄位都顯示，伺服器照規則檢查。
 (function () {
 	var sections = document.querySelectorAll('[data-show-for]');
@@ -78,7 +79,8 @@ document.addEventListener('submit', function (event) {
 			if (value === null) {
 				return;
 			}
-			var show = section.dataset.showFor.split(' ').indexOf(value) >= 0;
+			var show = section.dataset.showFor === '>0' ? Number(value) > 0
+				: section.dataset.showFor.split(' ').indexOf(value) >= 0;
 			section.hidden = !show;
 			section.querySelectorAll('input, select, textarea').forEach(function (field) {
 				field.disabled = !show;
@@ -88,6 +90,7 @@ document.addEventListener('submit', function (event) {
 	sections.forEach(function (section) {
 		sourceFields(sourceName(section)).forEach(function (field) {
 			field.addEventListener('change', apply);
+			field.addEventListener('input', apply);
 		});
 	});
 	// 按「上一頁」回來時瀏覽器會還原之前選的值，要再套用一次

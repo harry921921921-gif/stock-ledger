@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" xmlns:th="http://www.thymeleaf.org">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>減資 · 台股資產帳本</title>
+	<link rel="stylesheet" th:href="@{/css/app.css}">
+	<script th:src="@{/js/app.js}" defer></script>
+</head>
+<body>
+<!-- 減資（DR-105）：規則都在 CapitalReductionService，這裡只放欄位 -->
+<div class="app">
+	<aside th:replace="~{fragments/layout :: sidebar('stocks')}"></aside>
+	<main class="content">
+		<p class="breadcrumb"><a th:href="@{/stocks}">股票</a></p>
+		<h1>減資</h1>
+		<p class="muted">公司減少股本時記一筆：股數照換發比例變少；「退還股款」的減資會把錢退到交割帳戶，總成本扣掉退款。比例和退款請照股東通知書填（官方的減資表沒有這兩個數字）。不扣手續費、證交稅、二代健保。</p>
+
+		<form class="form-card" method="post" th:object="${form}" th:action="@{/stocks/reduction}">
+			<p class="alert alert-error" th:if="${#fields.hasErrors('*')}" th:each="e : ${#fields.errors('*')}" th:text="${e}">錯誤訊息</p>
+			<input type="hidden" name="formToken" th:value="${formToken}">
+
+			<label for="stockCode">股票代號</label>
+			<input id="stockCode" type="text" th:field="*{stockCode}" maxlength="10" placeholder="例如：2371" required>
+
+			<label for="date">恢復買賣日期</label>
+			<input id="date" type="date" th:field="*{date}" required>
+			<p class="hint muted">這天以前（含當天）記的持股會照比例減少。</p>
+
+			<label for="perThousand">每 1,000 股換發幾股</label>
+			<input id="perThousand" type="number" min="1" max="999" th:field="*{perThousand}" placeholder="例如 700" required>
+			<p class="hint muted">通知書寫「每仟股換發 700 股」就填 700。不足一股的部分公司會折成現金發放，系統不算。</p>
+
+			<label for="refundPerShare">每股退還現金（元）</label>
+			<input id="refundPerShare" type="number" min="0" step="0.0001" th:field="*{refundPerShare}" placeholder="例如 3" required>
+			<p class="hint muted">「彌補虧損」的減資不退錢，填 0。</p>
+
+			<!-- 每股退還現金大於 0 才顯示（app.js 的 data-show-for=">0"） -->
+			<div data-show-source="refundPerShare" data-show-for=">0">
+				<p class="muted" th:if="${#lists.isEmpty(myAccounts)}">還沒有現金帳戶，請先<a th:href="@{/settings/accounts/new}">新增帳戶</a>。</p>
+				<th:block th:unless="${#lists.isEmpty(myAccounts)}">
+					<label for="accountId">退款進哪個帳戶</label>
+					<select id="accountId" th:field="*{accountId}">
+						<option th:each="a : ${myAccounts}" th:value="${a.id}" th:text="${a.name}">永豐交割帳戶</option>
+					</select>
+				</th:block>
+			</div>
+
+			<div class="form-actions">
+				<button type="submit" class="btn btn-primary" data-busy-text="儲存中…">儲存</button>
+				<a class="btn btn-secondary" th:href="@{/stocks}">取消</a>
+			</div>
+		</form>
+	</main>
+</div>
+</body>
+</html>

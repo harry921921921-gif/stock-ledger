@@ -510,6 +510,57 @@ class StockControllerTest {
 					"已記錄反分割：00632R 7 股併一股（7,000 股變 1,000 股，擔保股數也一起 ÷ 7）"));
 	}
 
+	/** 從減資提醒點進來（DR-105）：表單帶好代號與日期，有退款帳戶的選單。 */
+	@Test
+	@WithUserDetails(value = "sc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void getReductionForm_prefillsCodeAndDate() throws Exception {
+		mvc.perform(get("/stocks/reduction").param("code", "2371").param("date", "2025-06-23"))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString("value=\"2371\"")))
+			.andExpect(content().string(containsString("value=\"2025-06-23\"")))
+			.andExpect(content().string(containsString("玉山交割戶")));
+	}
+
+	/** 用表單記減資（DR-105）：成功訊息寫出前後股數、退款與帳戶。 */
+	@Test
+	@WithUserDetails(value = "sc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void postReduction_redirectsWithMessage() throws Exception {
+		jdbc.update("INSERT INTO stock (code, name, kind, dividends_per_year, updated_at) VALUES ('2371', '大同', "
+				+ "'STOCK', 1, NOW())");
+		jdbc.update("INSERT INTO trade (user_id, type, trade_date, stock_id, shares, amount, created_at) "
+				+ "SELECT ?, 'OPENING', ?, id, 1000, 40150, NOW() FROM stock WHERE code = '2371'", amyId,
+				today.minusDays(10));
+		MockHttpSession session = new MockHttpSession();
+		String form = mvc.perform(get("/stocks/reduction").session(session)).andReturn().getResponse()
+			.getContentAsString();
+
+		mvc.perform(post("/stocks/reduction").session(session).with(csrf()).param("formToken", token(form))
+				.param("date", today.minusDays(2).toString()).param("stockCode", "2371").param("perThousand", "700")
+				.param("refundPerShare", "3").param("accountId", settlement.toString()))
+			.andExpect(redirectedUrl("/stocks"))
+			.andExpect(flash().attribute("message", "已記錄 2371 減資：1,000 股變 700 股，退款 3,000 元進玉山交割戶"));
+	}
+
+	/** 減資提醒按「我已處理」（DR-105）：記下來、回總覽。 */
+	@Test
+	@WithUserDetails(value = "sc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void dismissReductionAlert_redirectsHome() throws Exception {
+		jdbc.update("INSERT INTO price_adjustment_event (stock_id, event_date, kind, pre_close, ref_price, source, "
+				+ "fetched_at) SELECT id, ?, 'REDUCTION', 40.15, 41.73, 'TWSE_REDUCTION', NOW() FROM stock "
+				+ "WHERE code = '0056'", today.minusDays(3));
+		Long eventId = jdbc.queryForObject("SELECT id FROM price_adjustment_event", Long.class);
+		try {
+			mvc.perform(post("/stocks/reduction-alerts/dismiss").with(csrf()).param("eventId", eventId.toString()))
+				.andExpect(redirectedUrl("/"));
+			assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM reduction_alert_dismissal WHERE user_id = ?",
+					Integer.class, amyId)).isOne();
+		}
+		finally {
+			jdbc.update("DELETE FROM reduction_alert_dismissal");
+			jdbc.update("DELETE FROM price_adjustment_event");
+		}
+	}
+
 	/** 從分割提醒點進來（DR-072）：表單帶好代號與日期。 */
 	@Test
 	@WithUserDetails(value = "sc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)

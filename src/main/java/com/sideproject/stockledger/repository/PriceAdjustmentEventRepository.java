@@ -2,6 +2,7 @@ package com.sideproject.stockledger.repository;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Optional;
 
 import org.springframework.data.repository.Repository;
 
@@ -20,6 +21,12 @@ public interface PriceAdjustmentEventRepository extends Repository<PriceAdjustme
 	/** 起點之後（不含起點當天）到終點（含）的事件，照日期排。 */
 	List<PriceAdjustmentEvent> findByStockIdAndEventDateAfterAndEventDateLessThanEqualOrderByEventDate(Long stockId,
 			LocalDate after, LocalDate through);
+
+	/** 某種事件在一段日期內（含頭尾）的全部，照日期排（減資提醒，DR-105）。 */
+	List<PriceAdjustmentEvent> findByKindAndEventDateBetweenOrderByEventDate(AdjustmentKind kind, LocalDate from,
+			LocalDate to);
+
+	Optional<PriceAdjustmentEvent> findById(Long id);
 
 	boolean existsByStockIdAndEventDateAndKind(Long stockId, LocalDate date, AdjustmentKind kind);
 

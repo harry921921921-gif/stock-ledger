@@ -1061,7 +1061,7 @@ public class TradeService {
 					t.getAccountId() == null ? "—" : accountNames.getOrDefault(t.getAccountId(), "—"),
 					revised.contains(t.getId()) && !t.isVoided(), t.isVoided(), auto.contains(t.getId()),
 					system == null ? null : actualCell(t, system), system == null ? null : system.fee(),
-					system == null ? null : system.tax());
+					system == null ? null : system.tax(), t.getType().isCorporateAction());
 		}).toList();
 	}
 
