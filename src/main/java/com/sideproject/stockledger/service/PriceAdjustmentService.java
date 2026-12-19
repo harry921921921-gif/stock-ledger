@@ -64,11 +64,13 @@ public class PriceAdjustmentService {
 	private final boolean enabled;
 	private final Duration pause;
 	private final AtomicBoolean running = new AtomicBoolean();
+	private final FirstTradeService firstTrade;
 
 	public PriceAdjustmentService(TwseClient twse, StockRepository stocks, PriceAdjustmentEventRepository events,
 			PriceAdjustmentFetchRepository fetches, PriceUpdateLogRepository logs, TransactionTemplate transaction,
 			Clock clock, @Value("${app.market.enabled:true}") boolean enabled,
-			@Value("${app.market.request-pause:PT5S}") Duration pause) {
+			@Value("${app.market.request-pause:PT5S}") Duration pause, FirstTradeService firstTrade) {
+		this.firstTrade = firstTrade;
 		this.twse = twse;
 		this.stocks = stocks;
 		this.events = events;
@@ -149,10 +151,28 @@ public class PriceAdjustmentService {
 				}
 				saved += sourceSaved;
 			}
+			prepareEarlyEtfs();
 			return saved;
 		}
 		finally {
 			running.set(false);
+		}
+	}
+
+	/**
+	 * 補完歷史之後（成功或部分失敗都一樣）：上市 ETF 2010 年以前的起點先找好（DR-104），報酬計算機就不用等。
+	 * 和補歷史同一個執行緒、同一個「同時只跑一個」的鎖；失敗只記 log。
+	 */
+	private void prepareEarlyEtfs() {
+		try {
+			sleep();
+			int found = firstTrade.prepareEarlyTwseEtfs();
+			if (found > 0) {
+				log.info("上市 ETF 2010 年以前的起點，這次找好 {} 檔", found);
+			}
+		}
+		catch (RuntimeException ex) {
+			log.warn("上市 ETF 2010 年以前的起點準備失敗", ex);
 		}
 	}
 

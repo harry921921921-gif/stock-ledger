@@ -82,6 +82,8 @@ class FirstTradeServiceTest {
 		twse.tpexMonthlyByMonth.clear();
 		twse.monthlyCalls = 0;
 		twse.tpexMonthlyCalls = 0;
+		twse.dailyByDate.clear();
+		twse.dailyRequests.clear();
 	}
 
 	private LocalDate firstTradeDate() {
@@ -132,6 +134,118 @@ class FirstTradeServiceTest {
 	void firstClose_noDataAtAll() {
 		assertThat(service.firstCloseOnOrAfter("2330", LocalDate.of(2011, 1, 1))).isEmpty();
 		assertThat(firstTradeDate()).isNull();
+	}
+
+	// ---------- 上市 ETF 起點補到 2004-02-11（DR-104）：2010 年以前用每日收盤行情一天一天找 ----------
+
+	private static final LocalDate MI_START = FirstTradeService.MI_INDEX_START;
+
+	private static final LocalDate STOCK_DAY_START = FirstTradeService.STOCK_DAY_START;
+
+	/** 證交所每日收盤行情（MI_INDEX）的格式：rows 是「代號 收盤」。 */
+	static String miIndex(LocalDate date, String... rows) {
+		StringBuilder data = new StringBuilder();
+		for (String row : rows) {
+			String[] p = row.split(" ");
+			if (data.length() > 0) {
+				data.append(',');
+			}
+			data.append("[\"%s\",\"名稱\",\"1,000\",\"10\",\"10,000\",\"%s\",\"%s\",\"%s\",\"%s\",\"\",\"0.00\",\"\",\"\",\"\",\"\",\"0.00\"]"
+				.formatted(p[0], p[1], p[1], p[1], p[1]));
+		}
+		return "{\"stat\":\"OK\",\"date\":\"%s\",\"tables\":[{\"title\":\"每日收盤行情(全部(不含權證、牛熊證))\",\"data\":[%s]}]}"
+			.formatted(date.format(java.time.format.DateTimeFormatter.BASIC_ISO_DATE), data);
+	}
+
+	/** 2004-02-11～2009-12-31 每個平日都開市：0050 一直有，0056 從 listed 起才有。 */
+	private void earlyDays(LocalDate listed) {
+		for (LocalDate d = MI_START; d.isBefore(STOCK_DAY_START); d = d.plusDays(1)) {
+			if (d.getDayOfWeek().getValue() >= 6) {
+				continue;
+			}
+			twse.dailyByDate.put(d, d.isBefore(listed) ? miIndex(d, "0050 50.00") : miIndex(d, "0050 50.00", "0056 25.00"));
+		}
+	}
+
+	private LocalDate firstTradeDateOf(String code) {
+		return stocks.findByCode(code).orElseThrow().getFirstTradeDate();
+	}
+
+	/** 2003 年上市的 0050：2004-02-11 就有成交 → 從 2004-02-11 起算，收盤價存起來，不記 first_trade_date。 */
+	@Test
+	void firstClose_etfListedBefore2004_usesMiIndexStart() {
+		stocks.save(Stock.create("0050", "元大台灣50", StockMarket.TWSE, LocalDateTime.now(clock)));
+		twse.monthlyByMonth.put(YearMonth.of(2010, 1), month(YearMonth.of(2010, 1), 4, "55.00"));
+		twse.dailyByDate.put(MI_START, miIndex(MI_START, "0050 48.37"));
+
+		Optional<TwseParser.DailyQuote> first = service.firstCloseOnOrAfter("0050", MI_START);
+
+		assertThat(first).get().extracting(TwseParser.DailyQuote::date).isEqualTo(MI_START);
+		assertThat(first.get().close()).isEqualByComparingTo("48.37");
+		assertThat(firstTradeDateOf("0050")).isNull();
+		assertThat(jdbc.queryForObject("SELECT close_price FROM stock_price p JOIN stock s ON s.id = p.stock_id "
+				+ "WHERE s.code = '0050' AND p.trade_date = ?", java.math.BigDecimal.class, MI_START))
+			.isEqualByComparingTo("48.37");
+	}
+
+	/** 2007-12-26 上市的 0056：在 2004-02-11～2010-01-04 之間一天一天二分法，找到後記 first_trade_date。 */
+	@Test
+	void firstClose_earlyEtf_binarySearchesDays() {
+		stocks.save(Stock.create("0056", "元大高股息", StockMarket.TWSE, LocalDateTime.now(clock)));
+		twse.monthlyByMonth.put(YearMonth.of(2010, 1), month(YearMonth.of(2010, 1), 4, "20.00"));
+		earlyDays(LocalDate.of(2007, 12, 26));
+
+		Optional<TwseParser.DailyQuote> first = service.firstCloseOnOrAfter("0056", MI_START);
+
+		assertThat(first).get().extracting(TwseParser.DailyQuote::date).isEqualTo(LocalDate.of(2007, 12, 26));
+		assertThat(first.get().close()).isEqualByComparingTo("25.00");
+		assertThat(firstTradeDateOf("0056")).isEqualTo(LocalDate.of(2007, 12, 26));
+		assertThat(twse.dailyRequests).hasSizeLessThan(20);
+	}
+
+	/** 二分法的中點是休市日（春節連假）：往後一天再查，不會當成「還沒上市」。 */
+	@Test
+	void firstClose_earlyEtf_skipsHolidays() {
+		stocks.save(Stock.create("0056", "元大高股息", StockMarket.TWSE, LocalDateTime.now(clock)));
+		twse.monthlyByMonth.put(YearMonth.of(2010, 1), month(YearMonth.of(2010, 1), 4, "20.00"));
+		earlyDays(LocalDate.of(2007, 12, 26));
+		LocalDate firstMid = MI_START.plusDays(java.time.temporal.ChronoUnit.DAYS.between(MI_START, STOCK_DAY_START) / 2);
+		for (int i = 0; i < 4; i++) {
+			twse.dailyByDate.remove(firstMid.plusDays(i));
+		}
+
+		Optional<TwseParser.DailyQuote> first = service.firstCloseOnOrAfter("0056", MI_START);
+
+		assertThat(twse.dailyRequests).contains(firstMid, firstMid.plusDays(1));
+		assertThat(first).get().extracting(TwseParser.DailyQuote::date).isEqualTo(LocalDate.of(2007, 12, 26));
+	}
+
+	/** 2010-01 STOCK_DAY 沒有成交（2010 年以後才上市）：照原本的月二分法，不查每日收盤行情。 */
+	@Test
+	void firstClose_etfListedAfter2010_unchanged() {
+		stocks.save(Stock.create("00878", "國泰永續高股息", StockMarket.TWSE, LocalDateTime.now(clock)));
+		twse.dailyByDate.put(MI_START, miIndex(MI_START, "0050 48.37"));
+		tradedFrom(YearMonth.of(2020, 7), 20, "15.00");
+
+		Optional<TwseParser.DailyQuote> first = service.firstCloseOnOrAfter("00878", MI_START);
+
+		assertThat(first).get().extracting(TwseParser.DailyQuote::date).isEqualTo(LocalDate.of(2020, 7, 20));
+		assertThat(twse.dailyRequests).isEmpty();
+	}
+
+	/** 本機已經有 2004-02-11 的收盤價：不向官方請求。 */
+	@Test
+	void firstClose_storedPriceAtMiStart_noRequest() {
+		stocks.save(Stock.create("0050", "元大台灣50", StockMarket.TWSE, LocalDateTime.now(clock)));
+		jdbc.update("INSERT INTO stock_price (stock_id, trade_date, close_price) SELECT id, ?, 48.37 FROM stock "
+				+ "WHERE code = '0050'", MI_START);
+
+		Optional<TwseParser.DailyQuote> first = service.firstCloseOnOrAfter("0050", MI_START);
+
+		assertThat(first).get().extracting(TwseParser.DailyQuote::date).isEqualTo(MI_START);
+		assertThat(first.get().close()).isEqualByComparingTo("48.37");
+		assertThat(twse.monthlyRequests).isEmpty();
+		assertThat(twse.dailyRequests).isEmpty();
 	}
 
 }

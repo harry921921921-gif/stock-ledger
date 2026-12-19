@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.YearMonth;
 import java.util.List;
 import java.util.stream.IntStream;
 
@@ -92,6 +93,8 @@ class PriceAdjustmentServiceTest {
 		jdbc.update("DELETE FROM dividend");
 		jdbc.update("DELETE FROM price_update_log");
 		jdbc.update("DELETE FROM stock");
+		twse.dailyByDate.clear();
+		twse.dailyRequests.clear();
 	}
 
 	private int eventCount() {
@@ -190,6 +193,38 @@ class PriceAdjustmentServiceTest {
 
 		assertThat(progress.ready()).isFalse();
 		assertThat(progress.doneYears()).isEqualTo(progress.totalYears() - 1);
+	}
+
+	/**
+	 * 補完以後（DR-104）：2009-12-31 每日收盤行情上有的上市 ETF 都找好 2004 年以後的起點；之後的上市 ETF（00878）不找。
+	 * 第二次只查 2009-12-31 那份名單，已經找好的不再找。
+	 */
+	@Test
+	void refresh_preparesEarlyEtfs() {
+		LocalDate miStart = FirstTradeService.MI_INDEX_START;
+		LocalDate lastDay = LocalDate.of(2009, 12, 31);
+		stocks.save(Stock.create("00878", "國泰永續高股息", StockMarket.TWSE, LocalDateTime.now(clock)));
+		twse.dailyByDate.put(lastDay, FirstTradeServiceTest.miIndex(lastDay, "0050 55.00", "2330 64.50"));
+		twse.dailyByDate.put(miStart, FirstTradeServiceTest.miIndex(miStart, "0050 48.37"));
+		twse.monthlyByMonth.put(YearMonth.of(2010, 1), FirstTradeServiceTest.month(YearMonth.of(2010, 1), 4, "55.00"));
+		try {
+			service.refresh();
+
+			assertThat(jdbc.queryForObject("SELECT close_price FROM stock_price p JOIN stock s ON s.id = p.stock_id "
+					+ "WHERE s.code = '0050' AND p.trade_date = ?", java.math.BigDecimal.class, miStart))
+				.isEqualByComparingTo("48.37");
+			assertThat(twse.dailyRequests).containsExactly(lastDay, miStart);
+
+			twse.dailyRequests.clear();
+			service.refresh();
+
+			assertThat(twse.dailyRequests).containsExactly(lastDay);
+		}
+		finally {
+			twse.dailyByDate.clear();
+			twse.dailyRequests.clear();
+			twse.monthlyByMonth.clear();
+		}
 	}
 
 }

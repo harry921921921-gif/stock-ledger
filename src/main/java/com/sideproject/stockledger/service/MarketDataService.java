@@ -551,6 +551,46 @@ public class MarketDataService {
 		return valid;
 	}
 
+	/**
+	 * 證交所每日收盤行情某一天的全部上市收盤價（上市 ETF 2010 年以前的起點，DR-104；最早 2004-02-11）。
+	 * 休市（「很抱歉，沒有符合條件的資料!」）回空；抓不到丟 {@link MarketDataUnavailableException}。不存進資料庫。
+	 */
+	public Optional<List<TwseParser.DailyQuote>> dayQuotes(LocalDate date) {
+		List<TwseParser.DailyQuote> quotes;
+		try {
+			quotes = TwseParser.parseDailyQuotesOn(twse.dailyQuotesJson(date));
+		}
+		catch (RuntimeException ex) {
+			historyLog(LocalDateTime.now(clock), date, 0, ex);
+			throw new MarketDataUnavailableException("抓不到 " + date + " 的每日收盤行情", ex);
+		}
+		return quotes.isEmpty() ? Optional.empty() : Optional.of(quotes);
+	}
+
+	/** 本機已有的某天收盤價；沒有就回空，不向官方請求。 */
+	public Optional<BigDecimal> storedClose(String stockCode, LocalDate date) {
+		return stocks.findByCode(stockCode)
+			.flatMap(s -> prices.findByStockIdAndTradeDate(s.getId(), date))
+			.map(StockPrice::getClosePrice);
+	}
+
+	/** 存一筆收盤價（已有的不覆蓋）；存不進去只記 log，抓到的價格仍然可用。 */
+	public void storeClose(String stockCode, TwseParser.DailyQuote quote) {
+		if (quote.close().signum() <= 0) {
+			return;
+		}
+		try {
+			newTransaction.executeWithoutResult(status -> stocks.findByCode(stockCode).ifPresent(s -> {
+				if (prices.findByStockIdAndTradeDate(s.getId(), quote.date()).isEmpty()) {
+					prices.save(StockPrice.of(s.getId(), quote.date(), quote.close()));
+				}
+			}));
+		}
+		catch (RuntimeException ex) {
+			log.warn("{} {} 的收盤價存不進去", stockCode, quote.date(), ex);
+		}
+	}
+
 	private void historyLog(LocalDateTime now, LocalDate date, int count, RuntimeException ex) {
 		log.warn("歷史收盤價抓取失敗：{}", date, ex);
 		String reason = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();

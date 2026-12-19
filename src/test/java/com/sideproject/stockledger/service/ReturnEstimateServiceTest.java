@@ -83,6 +83,8 @@ class ReturnEstimateServiceTest {
 		twse.tpexMonthlyByMonth.clear();
 		twse.monthlyCalls = 0;
 		twse.tpexMonthlyCalls = 0;
+		twse.dailyByDate.clear();
+		twse.dailyRequests.clear();
 	}
 
 	/** 每個來源都抓到今天：可以從股票帶入。 */
@@ -155,19 +157,21 @@ class ReturnEstimateServiceTest {
 		assertThat(s.note()).isEqualTo("2011 年以前上市；官方資料最早只到 2011 年，所以從 2011-01-03 起算");
 	}
 
-/** 上市 ETF：證交所個股日成交資訊最早只到 2010-01-04（2026-12-18 實測），2003 年上市的 0050 從那天起算。 */
+/** 上市 ETF（DR-104）：2010 年以前用證交所每日收盤行情，最早到 2004-02-11；2003 年上市的 0050 從那天起算。 */
 	@Test
-	void estimate_twseEtfFromStockDayStart() {
+	void estimate_twseEtfFromMiIndexStart() {
 		markReady();
 		Long id = stock("0050", StockMarket.TWSE);
 		price(id, today, "90.00");
 		tradedFrom(YearMonth.of(2010, 1), 4, "55.00");
+		LocalDate miStart = LocalDate.of(2004, 2, 11);
+		twse.dailyByDate.put(miStart, FirstTradeServiceTest.miIndex(miStart, "0050 48.37"));
 
 		StockReturnView s = service.stockReturn("0050");
 
 		assertThat(s.problem()).isNull();
-		assertThat(s.start()).isEqualTo(LocalDate.of(2010, 1, 4));
-		assertThat(s.note()).isEqualTo("2010 年以前上市；官方資料最早只到 2010 年，所以從 2010-01-04 起算");
+		assertThat(s.start()).isEqualTo(miStart);
+		assertThat(s.note()).isEqualTo("2004 年以前上市；官方資料最早只到 2004 年，所以從 2004-02-11 起算");
 	}
 
 	@Test
