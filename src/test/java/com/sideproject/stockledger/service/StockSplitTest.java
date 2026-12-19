@@ -31,6 +31,7 @@ import com.sideproject.stockledger.dto.LoanForm;
 import com.sideproject.stockledger.dto.NewPledgeLine;
 import com.sideproject.stockledger.dto.SplitForm;
 import com.sideproject.stockledger.dto.TradeForm;
+import com.sideproject.stockledger.dto.VoidResult;
 import com.sideproject.stockledger.entity.AppUser;
 import com.sideproject.stockledger.entity.CashAccountType;
 import com.sideproject.stockledger.entity.Loan;
@@ -228,6 +229,52 @@ class StockSplitTest {
 		assertThat(p.shares()).isEqualTo(1000L);
 		assertThat(p.cost()).isEqualByComparingTo("114800");
 		assertThat(loans.collateralOf(loan.getId())).containsEntry(stock00662, 500L);
+		assertThat(r.collateralBefore()).isEqualTo(3500L);
+		assertThat(r.collateralAfter()).isEqualTo(500L);
+	}
+
+	/**
+	 * 作廢反分割：擔保股數照「事件前持股 ÷ 事件後持股」乘回去（捨去，不會超過持股），結果帶前後股數給畫面
+	 * （code review 2026-12-19 I-2，使用者決定照比例自動還原）。
+	 */
+	@Test
+	void reverseSplit_voidRestoresCollateral() {
+		Loan loan = loans.create(pledgeForm(List.of(line("00662", 7000L, "16.40"))));
+		jdbc.update("UPDATE pledge_collateral SET shares = 3500");
+		CorporateActionResult r = splits.record(new SplitForm(SPLIT_DAY, "00662", 7, true));
+
+		VoidResult v = trades.voidTrade(r.trade().getId(), "日期記錯");
+
+		assertThat(loans.collateralOf(loan.getId())).containsEntry(stock00662, 3500L);
+		assertThat(v.collateralBefore()).isEqualTo(500L);
+		assertThat(v.collateralAfter()).isEqualTo(3500L);
+		assertThat(trades.portfolio().positions().get(stock00662).shares()).isEqualTo(7000L);
+	}
+
+	/** 作廢一般交易、沒有質押的公司事件：擔保不動，前後都是 0。 */
+	@Test
+	void voidWithoutCollateral_reportsNoChange() {
+		trades.create(opening("00662", PLEDGE_DAY, 7000L, "16.40"));
+		CorporateActionResult r = splits.record(new SplitForm(SPLIT_DAY, "00662", 7, true));
+
+		VoidResult v = trades.voidTrade(r.trade().getId(), null);
+
+		assertThat(r.collateralBefore()).isZero();
+		assertThat(v.collateralBefore()).isZero();
+		assertThat(v.collateralAfter()).isZero();
+	}
+
+	/** 擔保併完不到 1 股：擋下並說明，不會變成資料庫錯誤（code review 2026-12-19 M-1）。 */
+	@Test
+	void reverseSplit_collateralBelowOneShare() {
+		loans.create(pledgeForm(List.of(line("00662", 7000L, "16.40"))));
+		jdbc.update("UPDATE pledge_collateral SET shares = 5");
+
+		assertThatThrownBy(() -> splits.record(new SplitForm(SPLIT_DAY, "00662", 7, true)))
+			.isInstanceOf(TradeValidationException.class)
+			.hasMessage("擔保 5 股 ÷ 7 以後不到 1 股；請先到資金來源頁調整擔保股數再記反分割");
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade WHERE type = 'REVERSE_SPLIT'", Integer.class))
+			.isZero();
 	}
 
 	/** 併完至少要剩 1 股。 */
@@ -306,6 +353,51 @@ class StockSplitTest {
 		assertThat(noRefund.getAccountId()).isNull();
 		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM cash_movement WHERE trade_id = ?", Integer.class,
 				noRefund.getId())).isZero();
+	}
+
+	/**
+	 * 公司事件本身也受 DR-088 限制（code review 2026-12-19 I-4a）：後面已經有反分割時，前面補記或作廢減資，
+	 * 反分割存的股數就不對了，所以擋下；作廢最後一筆公司事件可以。
+	 */
+	@Test
+	void corporateActionsBeforeLaterOneAreBlocked() {
+		trades.create(opening("00662", PLEDGE_DAY, 7000L, "16.40"));
+		Trade reduction = trades.createCorporateAction(new TradeForm(TradeType.CAPITAL_REDUCTION, SPLIT_DAY, "00662",
+				null, 2100L, BigDecimal.ZERO, null, null, BigDecimal.ZERO, List.of()));
+		Trade reverse = splits.record(new SplitForm(SPLIT_DAY.plusDays(5), "00662", 7, true)).trade();
+
+		assertThatThrownBy(() -> trades.voidTrade(reduction.getId(), "記錯"))
+			.isInstanceOf(TradeValidationException.class)
+			.hasMessageContaining(SPLIT_DAY.plusDays(5) + " 有反分割");
+		assertThatThrownBy(() -> trades.createCorporateAction(new TradeForm(TradeType.CAPITAL_REDUCTION,
+				SPLIT_DAY.plusDays(1), "00662", null, 100L, BigDecimal.ZERO, null, null, BigDecimal.ZERO, List.of())))
+			.isInstanceOf(TradeValidationException.class)
+			.hasMessageContaining(SPLIT_DAY.plusDays(5) + " 有反分割");
+
+		trades.voidTrade(reverse.getId(), "重記");
+		trades.voidTrade(reduction.getId(), "重記");
+	}
+
+	/**
+	 * 同一天、比事件先記的交易算在事件裡（同一天依 id 排序），作廢或修改它事件的股數就不對了，所以也擋下
+	 * （code review 2026-12-19 I-4b）；事件之後才記的同一天交易不算在事件裡，可以作廢。
+	 */
+	@Test
+	void sameDayTradeRecordedBeforeEventIsBlocked() {
+		trades.create(opening("00662", PLEDGE_DAY, 1000L, "115.70"));
+		Trade sameDay = trades.create(opening("00662", SPLIT_DAY, 1000L, "110"));
+		trades.createCorporateAction(new TradeForm(TradeType.CAPITAL_REDUCTION, SPLIT_DAY, "00662", null, 1000L,
+				BigDecimal.ZERO, null, null, BigDecimal.ZERO, List.of()));
+
+		assertThatThrownBy(() -> trades.voidTrade(sameDay.getId(), "記錯"))
+			.isInstanceOf(TradeValidationException.class)
+			.hasMessageContaining(SPLIT_DAY + " 有減資");
+		assertThatThrownBy(() -> trades.edit(sameDay.getId(), opening("00662", SPLIT_DAY, 500L, "110"), "改股數"))
+			.isInstanceOf(TradeValidationException.class)
+			.hasMessageContaining(SPLIT_DAY + " 有減資");
+
+		Trade after = trades.create(opening("00662", SPLIT_DAY, 300L, "40"));
+		trades.voidTrade(after.getId(), "記錯");
 	}
 
 	/** 一般的新增交易不能記分割（要走分割表單，擔保才會一起改）。 */

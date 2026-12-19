@@ -88,8 +88,11 @@ public class FirstTradeService {
 				return Optional.of(new TwseParser.DailyQuote(stockCode, null, floor, stored.get()));
 			}
 			Optional<TwseParser.DailyQuote> jan2010 = months.closes(YearMonth.from(STOCK_DAY_START)).stream().findFirst();
-			if (jan2010.isPresent() && jan2010.get().date().equals(STOCK_DAY_START)) {
-				return Optional.of(earlyFirstClose(stockCode, floor, jan2010.get(), pacer));
+			Days days = new Days(pacer);
+			// 2010-01-04 已經上市：那天有成交，或那天的每日收盤行情有這一列（只是沒成交，code review M-2）
+			if (jan2010.isPresent() && (jan2010.get().date().equals(STOCK_DAY_START)
+					|| days.listed(STOCK_DAY_START, stockCode))) {
+				return Optional.of(earlyFirstClose(stockCode, floor, jan2010.get(), days));
 			}
 			// 2010-01-04 還沒有成交：2010 年以後才上市，照原本的月二分法
 			floor = STOCK_DAY_START;
@@ -161,25 +164,21 @@ public class FirstTradeService {
 	}
 
 	/**
-	 * 2010 年以前上市的股票：floor～2010-01-04 之間第一個有成交的日子。jan2010 是 2010-01-04 的收盤（已知有成交）。
-	 * lo 是開市但沒成交的日子、best 是已知有成交最早的日子；[limit, best) 之間都是休市日。
+	 * 2010 年以前上市的股票：floor～2010-01-04 之間上市後第一個有成交的日子。jan2010 是 2010 年 1 月第一筆成交（已知有成交）。
+	 * 二分法看的是「每日收盤行情有沒有這一列」（上市以後就一直有），不是「那天有沒有成交」：成交量小的 ETF 上市後也會有
+	 * 沒成交的日子，用成交判斷會找錯（code review 2026-12-19 I-1）。找到上市日再往後找第一個有成交的日子。
 	 */
-	private TwseParser.DailyQuote earlyFirstClose(String code, LocalDate floor, TwseParser.DailyQuote jan2010,
-			Pacer pacer) {
-		Days days = new Days(pacer);
+	private TwseParser.DailyQuote earlyFirstClose(String code, LocalDate floor, TwseParser.DailyQuote jan2010, Days days) {
 		Optional<LocalDate> start = days.firstOpen(floor, STOCK_DAY_START);
-		if (start.isPresent()) {
-			Optional<TwseParser.DailyQuote> atStart = days.quoteOf(start.get(), code);
-			if (atStart.isPresent()) {
-				// floor 以前就上市：不記 first_trade_date（下次查本機收盤價就好）
-				market.storeClose(code, atStart.get());
-				return atStart.get();
-			}
+		boolean listedAtFloor = start.isPresent() && days.listed(start.get(), code);
+		// lo 是開市但還沒上市的日子、listed 是已知上市最早的開市日；[limit, listed) 之間都是休市日
+		LocalDate listed = STOCK_DAY_START;
+		if (listedAtFloor) {
+			listed = start.get();
 		}
-		TwseParser.DailyQuote best = jan2010;
-		if (start.isPresent()) {
+		else if (start.isPresent()) {
 			LocalDate lo = start.get();
-			LocalDate limit = best.date();
+			LocalDate limit = STOCK_DAY_START;
 			while (lo.until(limit, java.time.temporal.ChronoUnit.DAYS) > 1) {
 				LocalDate mid = lo.plusDays(lo.until(limit, java.time.temporal.ChronoUnit.DAYS) / 2);
 				Optional<LocalDate> open = days.firstOpen(mid, limit);
@@ -187,18 +186,33 @@ public class FirstTradeService {
 					limit = mid;
 					continue;
 				}
-				Optional<TwseParser.DailyQuote> q = days.quoteOf(open.get(), code);
-				if (q.isPresent()) {
-					best = q.get();
-					limit = best.date();
+				if (days.listed(open.get(), code)) {
+					listed = open.get();
+					limit = listed;
 				}
 				else {
 					lo = open.get();
 				}
 			}
 		}
+		TwseParser.DailyQuote best = jan2010;
+		for (LocalDate d = listed; d.isBefore(STOCK_DAY_START);) {
+			Optional<LocalDate> open = days.firstOpen(d, STOCK_DAY_START);
+			if (open.isEmpty()) {
+				break;
+			}
+			Optional<TwseParser.DailyQuote> q = days.quoteOf(open.get(), code);
+			if (q.isPresent()) {
+				best = q.get();
+				break;
+			}
+			d = open.get().plusDays(1);
+		}
 		market.storeClose(code, best);
-		saveFirstTradeDate(code, best.date());
+		if (!listedAtFloor) {
+			saveFirstTradeDate(code, best.date());
+		}
+		// floor 以前就上市：不記 first_trade_date（下次查本機收盤價就好）
 		return best;
 	}
 
@@ -281,11 +295,16 @@ public class FirstTradeService {
 			return Optional.empty();
 		}
 
-		/** 那天這檔有成交（收盤價大於 0）的收盤。 */
+		/** 那天這檔有成交（收盤價大於 0）的收盤；沒成交時收盤價是 null（「--」）。 */
 		Optional<TwseParser.DailyQuote> quoteOf(LocalDate day, String code) {
 			return quotes(day).flatMap(list -> list.stream()
-				.filter(q -> q.code().equals(code) && q.close().signum() > 0)
+				.filter(q -> q.code().equals(code) && q.close() != null && q.close().signum() > 0)
 				.findFirst());
+		}
+
+		/** 那天的每日收盤行情有這一列（已經上市，不管有沒有成交）；休市回 false。 */
+		boolean listed(LocalDate day, String code) {
+			return quotes(day).map(list -> list.stream().anyMatch(q -> q.code().equals(code))).orElse(false);
 		}
 
 		private Optional<List<TwseParser.DailyQuote>> quotes(LocalDate day) {

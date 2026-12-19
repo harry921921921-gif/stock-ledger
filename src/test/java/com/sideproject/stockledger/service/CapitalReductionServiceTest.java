@@ -31,6 +31,7 @@ import com.sideproject.stockledger.dto.LoanForm;
 import com.sideproject.stockledger.dto.NewPledgeLine;
 import com.sideproject.stockledger.dto.ReductionForm;
 import com.sideproject.stockledger.dto.TradeForm;
+import com.sideproject.stockledger.dto.VoidResult;
 import com.sideproject.stockledger.entity.AppUser;
 import com.sideproject.stockledger.entity.CashAccountType;
 import com.sideproject.stockledger.entity.Loan;
@@ -183,9 +184,37 @@ class CapitalReductionServiceTest {
 	void recordReduction_scalesCollateral() {
 		Loan loan = loans.create(pledgeForm(List.of(line("00662", 1000L, "115.70"))));
 
-		reductions.record(form(700, "0", null));
+		CorporateActionResult r = reductions.record(form(700, "0", null));
 
 		assertThat(loans.collateralOf(loan.getId())).containsEntry(stock00662, 700L);
+		assertThat(r.collateralBefore()).isEqualTo(1000L);
+		assertThat(r.collateralAfter()).isEqualTo(700L);
+	}
+
+	/** 作廢減資：擔保 700 股照 1,000 ÷ 700 乘回 1,000 股（code review 2026-12-19 I-2）。 */
+	@Test
+	void voidReduction_restoresCollateral() {
+		Loan loan = loans.create(pledgeForm(List.of(line("00662", 1000L, "115.70"))));
+		CorporateActionResult r = reductions.record(form(700, "0", null));
+
+		VoidResult v = trades.voidTrade(r.trade().getId(), null);
+
+		assertThat(loans.collateralOf(loan.getId())).containsEntry(stock00662, 1000L);
+		assertThat(v.collateralBefore()).isEqualTo(700L);
+		assertThat(v.collateralAfter()).isEqualTo(1000L);
+	}
+
+	/** 擔保縮完不到 1 股：擋下並說明，不會變成資料庫錯誤（code review 2026-12-19 M-1）。 */
+	@Test
+	void recordReduction_collateralBelowOneShare() {
+		loans.create(pledgeForm(List.of(line("00662", 1000L, "115.70"))));
+		jdbc.update("UPDATE pledge_collateral SET shares = 1");
+
+		assertThatThrownBy(() -> reductions.record(form(500, "0", null)))
+			.isInstanceOf(TradeValidationException.class)
+			.hasMessage("擔保 1 股 × 500 ÷ 1,000 以後不到 1 股；請先到資金來源頁調整擔保股數再記減資");
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trade WHERE type = 'CAPITAL_REDUCTION'", Integer.class))
+			.isZero();
 	}
 
 	/** 檢查：K 要 1～999；每股退還現金 ≥ 0、最多 4 位小數；那天要有持股。 */

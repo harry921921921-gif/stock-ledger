@@ -58,13 +58,13 @@ public class StockSplitService {
 		Trade split = trades.createCorporateAction(new TradeForm(TradeType.SPLIT, form.date(), held.stock().getCode(), null,
 				held.shares() * (ratio - 1), null, null, null, null, List.of()));
 		Long stockId = held.stock().getId();
-		collaterals.findByUserId(currentUser.id())
-			.stream()
-			.filter(c -> c.getStockId().equals(stockId))
-			.forEach(c -> c.setShares(c.getShares() * ratio));
+		List<PledgeCollateral> mine = collateralsOf(stockId);
+		long collateralBefore = total(mine);
+		mine.forEach(c -> c.setShares(c.getShares() * ratio));
 		trades.checkCollateralNow(stockId, "擔保股數乘上 " + ratio + " 以後超過持股；這檔的擔保可能已經是分割後的股數，"
 				+ "請先到資金來源頁確認擔保股數再記分割");
-		return new CorporateActionResult(split, held.shares(), held.shares() * ratio, BigDecimal.ZERO, null);
+		return new CorporateActionResult(split, held.shares(), held.shares() * ratio, BigDecimal.ZERO, null,
+				collateralBefore, total(mine));
 	}
 
 	private CorporateActionResult recordReverse(SplitForm form, int n) {
@@ -81,12 +81,27 @@ public class StockSplitService {
 		Trade trade = trades.createCorporateAction(new TradeForm(TradeType.REVERSE_SPLIT, form.date(), code, null,
 				held.shares() - after, null, null, null, null, List.of()));
 		Long stockId = held.stock().getId();
-		collaterals.findByUserId(currentUser.id())
-			.stream()
-			.filter(c -> c.getStockId().equals(stockId))
-			.forEach(c -> c.setShares(CapitalReductionCalculator.afterReverseSplit(c.getShares(), n)));
+		List<PledgeCollateral> mine = collateralsOf(stockId);
+		long collateralBefore = total(mine);
+		mine.forEach(c -> {
+				long scaled = CapitalReductionCalculator.afterReverseSplit(c.getShares(), n);
+				if (scaled < 1) {
+					throw new TradeValidationException("擔保 " + c.getShares() + " 股 ÷ " + n
+							+ " 以後不到 1 股；請先到資金來源頁調整擔保股數再記反分割");
+				}
+				c.setShares(scaled);
+			});
 		trades.checkCollateralNow(stockId, "擔保股數 ÷ " + n + " 以後超過持股；請先到資金來源頁確認擔保股數再記反分割");
-		return new CorporateActionResult(trade, held.shares(), after, BigDecimal.ZERO, null);
+		return new CorporateActionResult(trade, held.shares(), after, BigDecimal.ZERO, null, collateralBefore,
+				total(mine));
+	}
+
+	private List<PledgeCollateral> collateralsOf(Long stockId) {
+		return collaterals.findByUserId(currentUser.id()).stream().filter(c -> c.getStockId().equals(stockId)).toList();
+	}
+
+	private static long total(List<PledgeCollateral> collaterals) {
+		return collaterals.stream().mapToLong(PledgeCollateral::getShares).sum();
 	}
 
 }

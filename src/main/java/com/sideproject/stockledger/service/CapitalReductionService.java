@@ -10,6 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.sideproject.stockledger.calculator.CapitalReductionCalculator;
 import com.sideproject.stockledger.dto.CorporateActionResult;
+import com.sideproject.stockledger.entity.PledgeCollateral;
 import com.sideproject.stockledger.dto.ReductionForm;
 import com.sideproject.stockledger.dto.TradeForm;
 import com.sideproject.stockledger.entity.AdjustmentKind;
@@ -83,13 +84,22 @@ public class CapitalReductionService {
 		Trade trade = trades.createCorporateAction(new TradeForm(TradeType.CAPITAL_REDUCTION, form.date(), code, accountId,
 				held.shares() - after, perShare, null, null, refund, List.of()));
 		Long stockId = held.stock().getId();
-		collaterals.findByUserId(currentUser.id())
-			.stream()
+		List<PledgeCollateral> mine = collaterals.findByUserId(currentUser.id()).stream()
 			.filter(c -> c.getStockId().equals(stockId))
-			.forEach(c -> c.setShares(CapitalReductionCalculator.afterReduction(c.getShares(), k)));
+			.toList();
+		long collateralBefore = mine.stream().mapToLong(PledgeCollateral::getShares).sum();
+		mine.forEach(c -> {
+				long scaled = CapitalReductionCalculator.afterReduction(c.getShares(), k);
+				if (scaled < 1) {
+					throw new TradeValidationException("擔保 " + c.getShares() + " 股 × " + k
+							+ " ÷ 1,000 以後不到 1 股；請先到資金來源頁調整擔保股數再記減資");
+				}
+				c.setShares(scaled);
+			});
 		trades.checkCollateralNow(stockId, "擔保股數 × " + k + " ÷ 1,000 以後超過持股；請先到資金來源頁確認擔保股數再記減資");
 		String accountName = accountId == null ? null : accounts.getMine(accountId).getName();
-		return new CorporateActionResult(trade, held.shares(), after, refund, accountName);
+		return new CorporateActionResult(trade, held.shares(), after, refund, accountName, collateralBefore,
+				mine.stream().mapToLong(PledgeCollateral::getShares).sum());
 	}
 
 	/** 減資提醒的「我已處理」：之後這筆官方減資不再提醒；重複按不報錯。不是減資事件 → NotFoundException。 */

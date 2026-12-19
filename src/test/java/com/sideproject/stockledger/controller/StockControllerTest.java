@@ -507,7 +507,7 @@ class StockControllerTest {
 				.param("reverse", "true"))
 			.andExpect(redirectedUrl("/stocks"))
 			.andExpect(flash().attribute("message",
-					"已記錄反分割：00632R 7 股併一股（7,000 股變 1,000 股，擔保股數也一起 ÷ 7）"));
+					"已記錄反分割：00632R 7 股併一股（7,000 股變 1,000 股）"));
 	}
 
 	/** 從減資提醒點進來（DR-105）：表單帶好代號與日期，有退款帳戶的選單。 */

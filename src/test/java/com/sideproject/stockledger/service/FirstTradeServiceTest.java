@@ -220,6 +220,45 @@ class FirstTradeServiceTest {
 		assertThat(first).get().extracting(TwseParser.DailyQuote::date).isEqualTo(LocalDate.of(2007, 12, 26));
 	}
 
+	/**
+	 * 成交量小的 ETF：上市頭兩天、之後每週三都沒成交（每日收盤行情有這一列，收盤價是「--」）。
+	 * 不會 NPE，起點是上市後第一個有成交的日子（code review 2026-12-19 I-1）。
+	 */
+	@Test
+	void firstClose_earlyEtf_daysWithoutTrades() {
+		stocks.save(Stock.create("0056", "元大高股息", StockMarket.TWSE, LocalDateTime.now(clock)));
+		twse.monthlyByMonth.put(YearMonth.of(2010, 1), month(YearMonth.of(2010, 1), 4, "20.00"));
+		LocalDate listed = LocalDate.of(2007, 12, 26);
+		earlyDays(listed);
+		for (LocalDate d = listed; d.isBefore(STOCK_DAY_START); d = d.plusDays(1)) {
+			if (d.getDayOfWeek() == java.time.DayOfWeek.WEDNESDAY || d.isBefore(LocalDate.of(2007, 12, 28))) {
+				twse.dailyByDate.put(d, miIndex(d, "0050 50.00", "0056 --"));
+			}
+		}
+
+		Optional<TwseParser.DailyQuote> first = service.firstCloseOnOrAfter("0056", MI_START);
+
+		assertThat(first).get().extracting(TwseParser.DailyQuote::date).isEqualTo(LocalDate.of(2007, 12, 28));
+		assertThat(first.get().close()).isEqualByComparingTo("25.00");
+		assertThat(firstTradeDateOf("0056")).isEqualTo(LocalDate.of(2007, 12, 28));
+	}
+
+	/**
+	 * 2007 年上市、但 2010-01-04 剛好沒成交（STOCK_DAY 2010-01 第一筆是 01-05）：還是走 2004 年起的每日二分法，
+	 * 不會把起點誤判成 2010-01-05（code review 2026-12-19 M-2）。
+	 */
+	@Test
+	void firstClose_earlyEtf_noTradeOn20100104() {
+		stocks.save(Stock.create("0056", "元大高股息", StockMarket.TWSE, LocalDateTime.now(clock)));
+		twse.monthlyByMonth.put(YearMonth.of(2010, 1), month(YearMonth.of(2010, 1), 5, "20.00"));
+		earlyDays(LocalDate.of(2007, 12, 26));
+		twse.dailyByDate.put(STOCK_DAY_START, miIndex(STOCK_DAY_START, "0050 50.00", "0056 --"));
+
+		Optional<TwseParser.DailyQuote> first = service.firstCloseOnOrAfter("0056", MI_START);
+
+		assertThat(first).get().extracting(TwseParser.DailyQuote::date).isEqualTo(LocalDate.of(2007, 12, 26));
+	}
+
 	/** 2010-01 STOCK_DAY 沒有成交（2010 年以後才上市）：照原本的月二分法，不查每日收盤行情。 */
 	@Test
 	void firstClose_etfListedAfter2010_unchanged() {

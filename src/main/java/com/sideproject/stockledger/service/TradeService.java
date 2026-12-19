@@ -40,6 +40,7 @@ import com.sideproject.stockledger.calculator.DividendIncome;
 import com.sideproject.stockledger.calculator.XirrCalculator;
 import com.sideproject.stockledger.calculator.NetWorthTrendCalculator;
 import com.sideproject.stockledger.calculator.TradeEvent;
+import com.sideproject.stockledger.dto.VoidResult;
 import com.sideproject.stockledger.dto.ActualCell;
 import com.sideproject.stockledger.dto.AllocationCut;
 import com.sideproject.stockledger.dto.AllocationLine;
@@ -57,6 +58,7 @@ import com.sideproject.stockledger.dto.TradeRow;
 import com.sideproject.stockledger.entity.CashAccount;
 import com.sideproject.stockledger.entity.ActualBasis;
 import com.sideproject.stockledger.entity.CashMovement;
+import com.sideproject.stockledger.entity.PledgeCollateral;
 import com.sideproject.stockledger.entity.CashMovementType;
 import com.sideproject.stockledger.entity.Dividend;
 import com.sideproject.stockledger.entity.Loan;
@@ -74,6 +76,7 @@ import com.sideproject.stockledger.repository.CashMovementRepository;
 import com.sideproject.stockledger.repository.DividendRepository;
 import com.sideproject.stockledger.repository.LoanRepository;
 import com.sideproject.stockledger.repository.SourceAllocationRepository;
+import com.sideproject.stockledger.repository.PledgeCollateralRepository;
 import com.sideproject.stockledger.repository.StockPriceRepository;
 import com.sideproject.stockledger.repository.StockRepository;
 import com.sideproject.stockledger.repository.TradeRepository;
@@ -121,14 +124,17 @@ public class TradeService {
 	private final PortfolioReader portfolioReader;
 	private final PledgeStatusService pledgeStatus;
 	private final AutoSplitRecordRepository autoSplitRecords;
+	private final PledgeCollateralRepository collaterals;
 
 	public TradeService(TradeRepository trades, TradeRevisionRepository revisions,
 			SourceAllocationRepository allocations, StockRepository stocks, StockPriceRepository prices,
 			DividendRepository dividends, CashAccountRepository accounts, CashMovementRepository movements,
 			CashMovementService cashMovements, LoanRepository loans,
 			RateSettingService rates, MoneyFormatter money, CurrentUser currentUser, Clock clock, PortfolioReader portfolioReader,
-			PledgeStatusService pledgeStatus, NoticeService noticeService, AutoSplitRecordRepository autoSplitRecords) {
+			PledgeStatusService pledgeStatus, NoticeService noticeService, AutoSplitRecordRepository autoSplitRecords,
+			PledgeCollateralRepository collaterals) {
 		this.autoSplitRecords = autoSplitRecords;
+		this.collaterals = collaterals;
 		this.noticeService = noticeService;
 		this.pledgeStatus = pledgeStatus;
 		this.portfolioReader = portfolioReader;
@@ -220,20 +226,22 @@ public class TradeService {
 			throw new TradeValidationException("請選擇交易類型");
 		}
 		Priced p = price(form.type(), form, null);
-		if (!form.type().isCorporateAction()) {
-			checkNoLaterSplit(currentUser.id(), p.stock(), p.date());
-		}
+		checkNoLaterSplit(currentUser.id(), p.stock(), p.date(), null);
 		return p;
 	}
 
 	/**
 	 * 分割、反分割、減資存的是「增減的股數」（DR-058、DR-105），不是比例：在事件日以前新增、修改、作廢交易，事件不會
-	 * 跟著重算，持股和擔保股數就錯了。所以擋下來，請使用者先作廢那筆、改好交易再重新記（DR-088）。同一天的交易排在事件之後，不受影響。
+	 * 跟著重算，持股和擔保股數就錯了。所以擋下來，請使用者先作廢那筆、改好交易再重新記（DR-088）。公司事件本身也一樣：
+	 * 後面還有公司事件時，不能在前面補記或作廢。同一天依 id 排序：比事件先記的交易（tradeId 較小）算在事件裡，也擋下；
+	 * 新記的（tradeId 是 null）排在事件之後，不受影響（code review 2026-12-19 I-4）。
 	 */
-	private void checkNoLaterSplit(Long userId, Stock stock, LocalDate date) {
+	private void checkNoLaterSplit(Long userId, Stock stock, LocalDate date, Long tradeId) {
 		trades.findByUserIdAndVoidedFalse(userId).stream()
 			.filter(t -> t.getType().isCorporateAction() && t.getStockId().equals(stock.getId())
-					&& t.getTradeDate().isAfter(date))
+					&& !t.getId().equals(tradeId)
+					&& (t.getTradeDate().isAfter(date)
+							|| (tradeId != null && t.getTradeDate().equals(date) && t.getId() > tradeId)))
 			.min(Comparator.comparing(Trade::getTradeDate))
 			.ifPresent(later -> {
 				String label = later.getType().label();
@@ -303,7 +311,7 @@ public class TradeService {
 				form.allocations());
 		Priced p = price(trade.getType(), withStock, trade.getId());
 		LocalDate earlier = p.date().isBefore(trade.getTradeDate()) ? p.date() : trade.getTradeDate();
-		checkNoLaterSplit(trade.getUserId(), stock, earlier);
+		checkNoLaterSplit(trade.getUserId(), stock, earlier, trade.getId());
 		return p;
 	}
 
@@ -351,22 +359,56 @@ public class TradeService {
 		return t;
 	}
 
-	/** 作廢交易：連同自動記的現金異動一起作廢（不硬刪除）。 */
+	/**
+	 * 作廢交易：連同自動記的現金異動一起作廢（不硬刪除）。作廢反分割、減資時，記錄時縮小的擔保股數照
+	 * 「事件前持股 ÷ 事件後持股」乘回去（捨去，不會超過持股；DR-107），結果帶擔保前後給畫面提醒確認。
+	 */
 	@Transactional
-	public void voidTrade(Long id, String reason) {
+	public VoidResult voidTrade(Long id, String reason) {
 		Long userId = currentUser.id();
 		Trade trade = findMineForEdit(id);
-		if (!trade.getType().isCorporateAction()) {
-			checkNoLaterSplit(userId, stocks.findById(trade.getStockId()).orElseThrow(), trade.getTradeDate());
-		}
+		checkNoLaterSplit(userId, stocks.findById(trade.getStockId()).orElseThrow(), trade.getTradeDate(), trade.getId());
 		String clean = cleanReason(reason);
 		revisions.save(TradeRevision.of(trade.getId(), userId, LocalDateTime.now(clock), TradeRevision.VOID, "voided",
 				"false", "true", clean));
+		VoidResult result = trade.getType() == TradeType.REVERSE_SPLIT || trade.getType() == TradeType.CAPITAL_REDUCTION
+				? restoreCollateral(userId, trade)
+				: VoidResult.NO_COLLATERAL;
 		trade.markVoided();
 		trades.flush();
 		movements.findByUserIdAndTradeIdAndVoidedFalse(userId, trade.getId())
 			.ifPresent(m -> cashMovements.voidForTrade(m.getId(), clean));
 		checkConsistency(trade, Set.of());
+		return result;
+	}
+
+	/**
+	 * 作廢反分割、減資前：事件前的持股（同一檔、比事件早，或同一天比事件先記的）與事件後的持股算出比例，
+	 * 擔保股數乘回去、無條件捨去。記錄時擔保是持股的一部分，乘回去也不會超過事件前的持股。
+	 */
+	private VoidResult restoreCollateral(Long userId, Trade event) {
+		List<PledgeCollateral> mine = collaterals.findByUserId(userId).stream()
+			.filter(c -> c.getStockId().equals(event.getStockId()))
+			.toList();
+		long before = mine.stream().mapToLong(PledgeCollateral::getShares).sum();
+		if (mine.isEmpty()) {
+			return VoidResult.NO_COLLATERAL;
+		}
+		long heldBefore = 0;
+		for (Trade t : trades.findByUserIdAndVoidedFalse(userId)) {
+			if (t.getStockId().equals(event.getStockId()) && (t.getTradeDate().isBefore(event.getTradeDate())
+					|| (t.getTradeDate().equals(event.getTradeDate()) && t.getId() < event.getId()))) {
+				heldBefore += t.getType().signedShares(t.getShares());
+			}
+		}
+		long heldAfter = heldBefore - event.getShares();
+		if (heldAfter <= 0) {
+			return new VoidResult(before, before);
+		}
+		for (PledgeCollateral c : mine) {
+			c.setShares(Math.multiplyExact(c.getShares(), heldBefore) / heldAfter);
+		}
+		return new VoidResult(before, mine.stream().mapToLong(PledgeCollateral::getShares).sum());
 	}
 
 	/** 配息入帳：記一筆「配息」現金異動（實際入帳金額與二代健保扣繳額）。 */

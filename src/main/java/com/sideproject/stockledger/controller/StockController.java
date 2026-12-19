@@ -22,6 +22,7 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 import com.sideproject.stockledger.dto.AllocationLine;
 import com.sideproject.stockledger.dto.DividendForm;
 import com.sideproject.stockledger.dto.CorporateActionResult;
+import com.sideproject.stockledger.dto.VoidResult;
 import com.sideproject.stockledger.dto.ReductionForm;
 import com.sideproject.stockledger.dto.SplitForm;
 import com.sideproject.stockledger.dto.TradeForm;
@@ -201,8 +202,11 @@ public class StockController {
 			RedirectAttributes redirect) {
 		trades.find(id);
 		try {
-			trades.voidTrade(id, reason);
-			redirect.addFlashAttribute("message", "已作廢這筆交易（自動記的現金異動也一起作廢）");
+			VoidResult voided = trades.voidTrade(id, reason);
+			redirect.addFlashAttribute("message", voided.collateralChanged()
+					? "已作廢這筆交易；擔保股數 " + String.format("%,d", voided.collateralBefore()) + " 股還原成 "
+							+ String.format("%,d", voided.collateralAfter()) + " 股，請到資金來源頁確認"
+					: "已作廢這筆交易（自動記的現金異動也一起作廢）");
 		}
 		catch (TradeValidationException ex) {
 			redirect.addFlashAttribute("message", ex.getMessage());
@@ -352,7 +356,7 @@ public class StockController {
 		}
 		redirect.addFlashAttribute("message", form.reverse()
 				? "已記錄反分割：" + form.stockCode() + " " + form.ratio() + " 股併一股（" + String.format("%,d", saved.sharesBefore())
-						+ " 股變 " + String.format("%,d", saved.sharesAfter()) + " 股，擔保股數也一起 ÷ " + form.ratio() + "）"
+						+ " 股變 " + String.format("%,d", saved.sharesAfter()) + " 股" + collateralChange(saved) + "）"
 				: "已記錄分割：" + form.stockCode() + " 一股變 " + form.ratio() + " 股（增加 "
 						+ String.format("%,d", saved.trade().getShares()) + " 股，擔保股數也一起乘上 " + form.ratio() + "）");
 		return "redirect:/stocks";
@@ -397,7 +401,7 @@ public class StockController {
 			throw ex;
 		}
 		String shares = "已記錄 " + form.stockCode() + " 減資：" + String.format("%,d", saved.sharesBefore()) + " 股變 "
-				+ String.format("%,d", saved.sharesAfter()) + " 股";
+				+ String.format("%,d", saved.sharesAfter()) + " 股" + collateralChange(saved);
 		redirect.addFlashAttribute("message", saved.accountName() == null ? shares + "，沒有退款"
 				: shares + "，退款 " + String.format("%,d", saved.refund().longValueExact()) + " 元進" + saved.accountName());
 		return "redirect:/stocks";
@@ -472,4 +476,9 @@ public class StockController {
 				form.price(), form.fee(), form.tax(), form.amount(), lines);
 	}
 
+	/** 反分割、減資的成功訊息：有質押時寫出擔保股數前後（DR-107）；沒有質押回空字串。 */
+	private static String collateralChange(CorporateActionResult saved) {
+		return saved.collateralBefore() == 0 ? ""
+				: "，擔保 " + String.format("%,d", saved.collateralBefore()) + " 股變 " + String.format("%,d", saved.collateralAfter()) + " 股";
+	}
 }
