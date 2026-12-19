@@ -146,5 +146,6 @@ macOS／Linux 用 `./mvnw test`。
 
 - [docs/spec.md](docs/spec.md)：規格書，包含計算公式、進位規則與決策紀錄（第 8 節）
 - [docs/backup.md](docs/backup.md)：備份與還原
+- [docs/admin-recovery.md](docs/admin-recovery.md)：唯一的管理者忘記密碼時怎麼救回來
 - [docs/demo.md](docs/demo.md)：雲端展示站，以及每天自動還原的展示帳號
 - [CLAUDE.md](CLAUDE.md)：開發規則（架構、計算、資料庫、安全）

@@ -146,5 +146,6 @@ The `backup` container checks the database on weekdays at 14:10 and writes an en
 
 - [docs/spec.md](docs/spec.md): the full specification, with formulas, rounding rules and the decision log (section 8). It is written in Chinese.
 - [docs/backup.md](docs/backup.md): backup and restore.
+- [docs/admin-recovery.md](docs/admin-recovery.md): what to do when the only admin forgets their password. It is written in Chinese.
 - [docs/demo.md](docs/demo.md): running the public demo site, with a demo account that resets every day.
 - [CLAUDE.md](CLAUDE.md): the development rules for architecture, calculations, the database and security.
