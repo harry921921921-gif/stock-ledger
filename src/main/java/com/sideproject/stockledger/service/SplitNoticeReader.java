@@ -105,7 +105,7 @@ class SplitNoticeReader {
 		Map<Long, Long> held = new HashMap<>();
 		List<Trade> mine = trades.findByUserIdAndVoidedFalse(userId);
 		for (Trade t : mine) {
-			held.merge(t.getStockId(), t.getType() == TradeType.SELL ? -t.getShares() : t.getShares(), Long::sum);
+			held.merge(t.getStockId(), t.getType().signedShares(t.getShares()), Long::sum);
 		}
 		held.values().removeIf(shares -> shares <= 0);
 		if (held.isEmpty()) {

@@ -235,7 +235,7 @@ public class TotalAssetsService {
 		String description = m.getType().label() + (m.getNote() == null ? "" : " · " + m.getNote());
 		BigDecimal amount = m.getAmount();
 		Direction direction = switch (m.getType()) {
-			case DEPOSIT, LOAN_DISBURSEMENT, STOCK_SELL, DIVIDEND -> Direction.IN;
+			case DEPOSIT, LOAN_DISBURSEMENT, STOCK_SELL, STOCK_REDUCTION, DIVIDEND -> Direction.IN;
 			case WITHDRAWAL, LOAN_PRINCIPAL, LOAN_INTEREST, LOAN_FEE, STOCK_BUY -> Direction.OUT;
 			case OPENING, TRANSFER -> Direction.NEUTRAL;
 			case RECONCILE -> Direction.NEUTRAL;

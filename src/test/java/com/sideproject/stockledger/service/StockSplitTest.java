@@ -209,6 +209,62 @@ class StockSplitTest {
 		trades.create(opening("00662", PLEDGE_DAY.plusDays(1), 1000L, "110"));
 	}
 
+	/** 一般的新增交易也不能記反分割、減資（DR-105）。 */
+	@Test
+	void create_rejectsCorporateActionTypes() {
+		trades.create(opening("00662", PLEDGE_DAY, 1000L, "115.70"));
+
+		assertThatThrownBy(() -> trades.create(new TradeForm(TradeType.REVERSE_SPLIT, SPLIT_DAY, "00662", null, 500L,
+				null, null, null, null, List.of())))
+			.isInstanceOf(TradeValidationException.class)
+			.hasMessage("反分割請用「分割／反分割」記錄");
+		assertThatThrownBy(() -> trades.create(new TradeForm(TradeType.CAPITAL_REDUCTION, SPLIT_DAY, "00662", null,
+				300L, BigDecimal.ZERO, null, null, BigDecimal.ZERO, List.of())))
+			.isInstanceOf(TradeValidationException.class)
+			.hasMessage("減資請用「減資」記錄");
+	}
+
+	/** 減資和分割一樣不能修改；減資以前的交易先擋下；持股扣掉反分割與減資減少的股數（DR-088、DR-105）。 */
+	@Test
+	void reductionRulesMatchSplit() {
+		trades.create(opening("00662", PLEDGE_DAY, 1000L, "115.70"));
+		Trade reduction = trades.createCorporateAction(new TradeForm(TradeType.CAPITAL_REDUCTION, SPLIT_DAY, "00662",
+				settlement, 300L, new BigDecimal("3"), null, null, new BigDecimal("3000"), List.of()));
+		trades.createCorporateAction(new TradeForm(TradeType.REVERSE_SPLIT, SPLIT_DAY.plusDays(1), "00662", null, 350L,
+				null, null, null, null, List.of()));
+
+		assertThat(trades.heldOn("00662", SPLIT_DAY.plusDays(1)).shares()).isEqualTo(350L);
+		assertThatThrownBy(() -> trades.edit(reduction.getId(), new TradeForm(TradeType.CAPITAL_REDUCTION, SPLIT_DAY,
+				"00662", settlement, 200L, new BigDecimal("3"), null, null, new BigDecimal("3000"), List.of()), null))
+			.isInstanceOf(TradeValidationException.class)
+			.hasMessage("減資不能修改；記錯了請作廢後重新記一筆");
+		assertThatThrownBy(() -> trades.create(opening("00662", PLEDGE_DAY.plusDays(1), 1000L, "110")))
+			.isInstanceOf(TradeValidationException.class)
+			.hasMessageContaining(SPLIT_DAY + " 有減資");
+	}
+
+	/** 減資退款記一筆「減資退款」現金異動進交割戶；作廢減資時一起作廢；沒有退款就沒有現金異動、也不留帳戶。 */
+	@Test
+	void reductionRefundMovement() {
+		trades.create(opening("00662", PLEDGE_DAY, 1000L, "115.70"));
+		Trade refund = trades.createCorporateAction(new TradeForm(TradeType.CAPITAL_REDUCTION, SPLIT_DAY, "00662",
+				settlement, 300L, new BigDecimal("3"), null, null, new BigDecimal("3000"), List.of()));
+
+		assertThat(jdbc.queryForObject("SELECT type FROM cash_movement WHERE trade_id = ?", String.class, refund.getId()))
+			.isEqualTo("STOCK_REDUCTION");
+		assertThat(jdbc.queryForObject("SELECT amount FROM cash_movement WHERE trade_id = ?", BigDecimal.class,
+				refund.getId())).isEqualByComparingTo("3000");
+		trades.voidTrade(refund.getId(), null);
+		assertThat(jdbc.queryForObject("SELECT voided FROM cash_movement WHERE trade_id = ?", Boolean.class,
+				refund.getId())).isTrue();
+
+		Trade noRefund = trades.createCorporateAction(new TradeForm(TradeType.CAPITAL_REDUCTION, SPLIT_DAY, "00662",
+				settlement, 500L, BigDecimal.ZERO, null, null, BigDecimal.ZERO, List.of()));
+		assertThat(noRefund.getAccountId()).isNull();
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM cash_movement WHERE trade_id = ?", Integer.class,
+				noRefund.getId())).isZero();
+	}
+
 	/** 一般的新增交易不能記分割（要走分割表單，擔保才會一起改）。 */
 	@Test
 	void genericCreateRejectsSplit() {

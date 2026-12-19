@@ -161,14 +161,23 @@ public class TradeService {
 		if (form.type() == TradeType.SPLIT) {
 			throw new TradeValidationException(SPLIT_ONLY);
 		}
+		if (form.type() == TradeType.REVERSE_SPLIT) {
+			throw new TradeValidationException("反分割請用「分割／反分割」記錄");
+		}
+		if (form.type() == TradeType.CAPITAL_REDUCTION) {
+			throw new TradeValidationException("減資請用「減資」記錄");
+		}
 		return save(form);
 	}
 
 	/** 股票分割只能從「股票分割」記（{@link StockSplitService}），擔保股數才會一起改（DR-058）。 */
 	static final String SPLIT_ONLY = "股票分割請用「股票分割」記錄";
 
-	/** 分割交易：只給 {@link StockSplitService} 用（同一個交易裡接著改擔保股數）。 */
-	Trade createSplit(TradeForm form) {
+	/**
+	 * 公司事件（分割、反分割、減資）：只給 {@link StockSplitService}、減資的 Service 用（同一個交易裡接著改擔保股數）。
+	 * 減資的 price 是每股退還現金、amount 是呼叫端算好的退款（DR-105）。
+	 */
+	Trade createCorporateAction(TradeForm form) {
 		return save(form);
 	}
 
@@ -178,7 +187,8 @@ public class TradeService {
 		Trade trade = trades.saveAndFlush(newTrade(userId, form.type(), p));
 		saveAllocations(trade, p.loanAllocations());
 		checkConsistency(trade, p.loanAllocations().keySet());
-		if (form.type() == TradeType.BUY || form.type() == TradeType.SELL) {
+		if (form.type() == TradeType.BUY || form.type() == TradeType.SELL
+				|| (form.type() == TradeType.CAPITAL_REDUCTION && trade.getAmount().signum() > 0)) {
 			movements.saveAndFlush(CashMovement.ofTrade(trade, cashType(trade.getType()), p.stock().getName(),
 					LocalDateTime.now(clock)));
 		}
@@ -210,25 +220,25 @@ public class TradeService {
 			throw new TradeValidationException("請選擇交易類型");
 		}
 		Priced p = price(form.type(), form, null);
-		if (form.type() != TradeType.SPLIT) {
+		if (!form.type().isCorporateAction()) {
 			checkNoLaterSplit(currentUser.id(), p.stock(), p.date());
 		}
 		return p;
 	}
 
 	/**
-	 * 分割存的是「增加的股數」（DR-058），不是比例：在分割日以前新增、修改、作廢交易，分割不會跟著重算，持股和擔保
-	 * 股數就錯了。所以擋下來，請使用者先作廢分割、改好交易再重新記分割（DR-088）。同一天的交易排在分割之後，不受影響。
+	 * 分割、反分割、減資存的是「增減的股數」（DR-058、DR-105），不是比例：在事件日以前新增、修改、作廢交易，事件不會
+	 * 跟著重算，持股和擔保股數就錯了。所以擋下來，請使用者先作廢那筆、改好交易再重新記（DR-088）。同一天的交易排在事件之後，不受影響。
 	 */
 	private void checkNoLaterSplit(Long userId, Stock stock, LocalDate date) {
 		trades.findByUserIdAndVoidedFalse(userId).stream()
-			.filter(t -> t.getType() == TradeType.SPLIT && t.getStockId().equals(stock.getId())
+			.filter(t -> t.getType().isCorporateAction() && t.getStockId().equals(stock.getId())
 					&& t.getTradeDate().isAfter(date))
-			.map(Trade::getTradeDate)
-			.min(Comparator.naturalOrder())
-			.ifPresent(splitDate -> {
-				throw new TradeValidationException(stock.getCode() + " 在 " + splitDate + " 有分割，分割以前的交易要先到股票頁"
-						+ "作廢那筆分割，記好或改好以後再重新記分割");
+			.min(Comparator.comparing(Trade::getTradeDate))
+			.ifPresent(later -> {
+				String label = later.getType().label();
+				throw new TradeValidationException(stock.getCode() + " 在 " + later.getTradeDate() + " 有" + label + "，"
+						+ label + "以前的交易要先到股票頁作廢那筆" + label + "，記好或改好以後再重新記" + label);
 			});
 	}
 
@@ -242,8 +252,8 @@ public class TradeService {
 	public Trade edit(Long id, TradeForm form, String reason) {
 		Long userId = currentUser.id();
 		Trade trade = findMineForEdit(id);
-		if (trade.getType() == TradeType.SPLIT) {
-			throw new TradeValidationException("分割不能修改；記錯了請作廢後重新記一筆");
+		if (trade.getType().isCorporateAction()) {
+			throw new TradeValidationException(trade.getType().label() + "不能修改；記錯了請作廢後重新記一筆");
 		}
 		Priced p = priceEdit(trade, form);
 		String clean = cleanReason(reason);
@@ -346,7 +356,7 @@ public class TradeService {
 	public void voidTrade(Long id, String reason) {
 		Long userId = currentUser.id();
 		Trade trade = findMineForEdit(id);
-		if (trade.getType() != TradeType.SPLIT) {
+		if (!trade.getType().isCorporateAction()) {
 			checkNoLaterSplit(userId, stocks.findById(trade.getStockId()).orElseThrow(), trade.getTradeDate());
 		}
 		String clean = cleanReason(reason);
@@ -553,7 +563,8 @@ public class TradeService {
 			accountId = findMyAccount(form.accountId()).getId();
 			// 買賣照真實日期記；早於帳戶初始現金餘額日期的不影響餘額（DR-047），所以不檢查帳戶起點
 		}
-		else if (form.accountId() != null && (type == TradeType.STOCK_DIVIDEND || type == TradeType.SPLIT)) {
+		else if (form.accountId() != null
+				&& (type == TradeType.STOCK_DIVIDEND || type == TradeType.SPLIT || type == TradeType.REVERSE_SPLIT)) {
 			throw new TradeValidationException(type.label() + "不用選帳戶");
 		}
 		Map<Long, BigDecimal> loanAllocations = allocationsOf(type, form.allocations());
@@ -585,7 +596,16 @@ public class TradeService {
 					throw new TradeValidationException("實際入帳金額要大於 0");
 				}
 			}
-			case STOCK_DIVIDEND, SPLIT -> amount = BigDecimal.ZERO;
+			case STOCK_DIVIDEND, SPLIT, REVERSE_SPLIT -> amount = BigDecimal.ZERO;
+			case CAPITAL_REDUCTION -> {
+				// 每股退還現金與退款由減資的 Service 算好（DR-105）；退款 0 就不留帳戶
+				price = form.price() == null || form.price().signum() < 0 ? null : form.price();
+				amount = form.amount() == null || form.amount().signum() < 0 ? null : form.amount();
+				if (price == null || amount == null) {
+					throw new TradeValidationException("每股退還現金要是 0 以上");
+				}
+				accountId = amount.signum() > 0 ? findMyAccount(form.accountId()).getId() : null;
+			}
 			default -> throw new TradeValidationException("請選擇交易類型");
 		}
 		BigDecimal loanTotal = loanAllocations.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -658,7 +678,7 @@ public class TradeService {
 			if (!t.getStockId().equals(stock.getId()) || t.getTradeDate().isAfter(date)) {
 				continue;
 			}
-			shares += t.getType() == TradeType.SELL ? -t.getShares() : t.getShares();
+			shares += t.getType().signedShares(t.getShares());
 		}
 		return new HeldOn(stock, shares);
 	}
@@ -1584,7 +1604,11 @@ public class TradeService {
 	}
 
 	private static CashMovementType cashType(TradeType type) {
-		return type == TradeType.BUY ? CashMovementType.STOCK_BUY : CashMovementType.STOCK_SELL;
+		return switch (type) {
+			case BUY -> CashMovementType.STOCK_BUY;
+			case CAPITAL_REDUCTION -> CashMovementType.STOCK_REDUCTION;
+			default -> CashMovementType.STOCK_SELL;
+		};
 	}
 
 	private Map<String, String> snapshot(Trade t, String allocationText) {

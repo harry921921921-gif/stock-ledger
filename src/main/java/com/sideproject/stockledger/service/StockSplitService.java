@@ -44,7 +44,7 @@ public class StockSplitService {
 		if (held.shares() <= 0) {
 			throw new TradeValidationException(held.stock().getCode() + " 在 " + form.date() + " 沒有持股，不用記分割");
 		}
-		Trade split = trades.createSplit(new TradeForm(TradeType.SPLIT, form.date(), held.stock().getCode(), null,
+		Trade split = trades.createCorporateAction(new TradeForm(TradeType.SPLIT, form.date(), held.stock().getCode(), null,
 				held.shares() * (ratio - 1), null, null, null, null, List.of()));
 		Long stockId = held.stock().getId();
 		collaterals.findByUserId(currentUser.id())

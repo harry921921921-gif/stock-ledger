@@ -41,7 +41,7 @@ public class OverviewService {
 
 	/** 本月資金移動要列的類型（spec 第 2 節：只改變資產形式、不改變財富）。 */
 	private static final List<CashMovementType> FLOW_TYPES = List.of(CashMovementType.STOCK_BUY,
-			CashMovementType.STOCK_SELL, CashMovementType.LOAN_DISBURSEMENT, CashMovementType.LOAN_PRINCIPAL,
+			CashMovementType.STOCK_SELL, CashMovementType.STOCK_REDUCTION, CashMovementType.LOAN_DISBURSEMENT, CashMovementType.LOAN_PRINCIPAL,
 			CashMovementType.TRANSFER);
 
 	private static final YearMonth EARLIEST = YearMonth.of(2000, 1);

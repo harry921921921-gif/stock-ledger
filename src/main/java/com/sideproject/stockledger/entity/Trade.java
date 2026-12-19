@@ -93,10 +93,12 @@ public class Trade {
 			throw new IllegalStateException("已作廢的交易不能再修改");
 		}
 		boolean cash = type == TradeType.BUY || type == TradeType.SELL;
+		boolean reduction = type == TradeType.CAPITAL_REDUCTION;
 		this.tradeDate = date;
-		this.accountId = cash ? newAccountId : null;
+		this.accountId = cash || reduction ? newAccountId : null;
 		this.shares = newShares;
-		this.price = cash ? newPrice : null;
+		// 減資的 price 是每股退還現金（DR-105）
+		this.price = cash || reduction ? newPrice : null;
 		this.fee = cash ? newFee : null;
 		this.tax = type == TradeType.SELL ? newTax : null;
 		this.amount = type == TradeType.STOCK_DIVIDEND ? BigDecimal.ZERO : newAmount;

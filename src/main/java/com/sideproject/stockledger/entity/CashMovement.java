@@ -101,7 +101,7 @@ public class CashMovement {
 	/** 股票交易自動記的現金異動：買進從交割戶扣（成交金額＋手續費）、賣出存入實際入帳金額。備註是股票名稱。 */
 	public static CashMovement ofTrade(Trade trade, CashMovementType type, String note, LocalDateTime now) {
 		if (!type.isTrade()) {
-			throw new IllegalArgumentException("只有買進、賣出股票可以屬於交易");
+			throw new IllegalArgumentException("只有買進、賣出股票、減資退款可以屬於交易");
 		}
 		CashMovement m = ofAmount(trade.getUserId(), type, trade.getTradeDate(), trade.getAccountId(), null,
 				trade.getAmount(), note, now);

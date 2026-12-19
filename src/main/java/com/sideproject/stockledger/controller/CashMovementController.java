@@ -231,6 +231,8 @@ public class CashMovementController {
 			}
 			// 買進、賣出股票由交易自動記：改交易
 			case STOCK_BUY, STOCK_SELL -> "redirect:/stocks/trades/" + m.getTradeId() + "/edit";
+			// 減資退款：減資不能修改，回股票頁那筆交易（DR-105）
+			case STOCK_REDUCTION -> "redirect:/stocks#trade-" + m.getTradeId();
 		};
 	}
 

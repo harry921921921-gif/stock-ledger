@@ -47,7 +47,7 @@ public final class CashLedgerCalculator {
 			.sorted(ORDER)
 			.forEach(e -> {
 				switch (e.type()) {
-					case OPENING, DEPOSIT, LOAN_DISBURSEMENT, STOCK_SELL, DIVIDEND -> add(balances, e.accountId(), e.amount());
+					case OPENING, DEPOSIT, LOAN_DISBURSEMENT, STOCK_SELL, STOCK_REDUCTION, DIVIDEND -> add(balances, e.accountId(), e.amount());
 					case WITHDRAWAL, LOAN_PRINCIPAL, LOAN_INTEREST, LOAN_FEE, STOCK_BUY ->
 						add(balances, e.accountId(), e.amount().negate());
 					case TRANSFER -> {
@@ -93,7 +93,7 @@ public final class CashLedgerCalculator {
 				case WITHDRAWAL -> withdrawals = withdrawals.add(e.amount());
 				case RECONCILE -> adjusted = adjusted.add(adjustments.get(e.id()));
 				case DIVIDEND -> dividends = dividends.add(e.amount());
-				case OPENING, TRANSFER, LOAN_DISBURSEMENT, LOAN_PRINCIPAL, STOCK_BUY, STOCK_SELL -> {
+				case OPENING, TRANSFER, LOAN_DISBURSEMENT, LOAN_PRINCIPAL, STOCK_BUY, STOCK_SELL, STOCK_REDUCTION -> {
 					// 不算變動：起點、左手換右手、借錢與還本金、買賣股票只改變資產形式（spec 4.3-2；賣出損益在總覽計算）
 				}
 				case LOAN_INTEREST, LOAN_FEE -> {

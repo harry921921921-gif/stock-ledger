@@ -88,7 +88,7 @@ public class StockController {
 	@ModelAttribute("tradeTypes")
 	public TradeType[] tradeTypes() {
 		// 分割只能從「股票分割」記（DR-058），一般交易表單不列
-		return Arrays.stream(TradeType.values()).filter(t -> t != TradeType.SPLIT).toArray(TradeType[]::new);
+		return Arrays.stream(TradeType.values()).filter(t -> !t.isCorporateAction()).toArray(TradeType[]::new);
 	}
 
 	/** check、brokerShares：持股股數對帳（DR-092 第 4 階段），結果顯示在那一檔下面的對帳列。 */

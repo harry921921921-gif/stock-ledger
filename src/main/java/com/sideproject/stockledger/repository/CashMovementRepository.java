@@ -91,7 +91,8 @@ public interface CashMovementRepository extends Repository<CashMovement, Long> {
 			+ "com.sideproject.stockledger.entity.CashMovementType.LOAN_PRINCIPAL, "
 			+ "com.sideproject.stockledger.entity.CashMovementType.LOAN_INTEREST, "
 			+ "com.sideproject.stockledger.entity.CashMovementType.STOCK_BUY, "
-			+ "com.sideproject.stockledger.entity.CashMovementType.STOCK_SELL)")
+			+ "com.sideproject.stockledger.entity.CashMovementType.STOCK_SELL, "
+			+ "com.sideproject.stockledger.entity.CashMovementType.STOCK_REDUCTION)")
 	Optional<LocalDate> findEarliestDate(@Param("userId") Long userId, @Param("accountId") Long accountId,
 			@Param("excludeId") Long excludeId);
 
