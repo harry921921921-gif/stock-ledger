@@ -61,6 +61,9 @@ class AutoSplitServiceTest {
 
 	private static final LocalDate SINCE = LocalDate.of(2026, 8, 1);
 
+	/** 測試用的反分割起點（真的起點是 2026-12-19，比今天晚的日期不能記交易）。 */
+	private static final LocalDate REVERSE_SINCE = LocalDate.of(2026, 8, 10);
+
 	private static final LocalDate PLEDGE_DAY = LocalDate.of(2026, 7, 28);
 
 	private static final LocalDate HALT = LocalDate.of(2026, 8, 11);
@@ -140,7 +143,7 @@ class AutoSplitServiceTest {
 		Clock clock = Clock.fixed(LocalDateTime.of(2026, 9, 1, 14, 30).atZone(ZoneId.of("Asia/Taipei")).toInstant(),
 				ZoneId.of("Asia/Taipei"));
 		service = new AutoSplitService(announcements, records, stocks, tradeRepository, trades, splits, currentUser,
-				transaction, clock, SINCE);
+				transaction, clock, SINCE, REVERSE_SINCE);
 	}
 
 	/** 其他測試會 DELETE FROM stock、trade，留下的公告與紀錄會被外鍵擋住，所以用完就清。 */
@@ -247,7 +250,7 @@ class AutoSplitServiceTest {
 	@Test
 	void manualSplitCountsAsAlreadyRecorded() {
 		trades.create(opening(PLEDGE_DAY, 1000L, "115.70"));
-		splits.record(new SplitForm(RESUME, "00662", 5));
+		splits.record(new SplitForm(RESUME, "00662", 5, false));
 		Long id = announce(RESUME, SplitKind.SPLIT, "5").getId();
 
 		assertThat(service.applyPending()).isZero();
@@ -292,16 +295,56 @@ class AutoSplitServiceTest {
 		assertThat(splitCount()).isZero();
 	}
 
-	/** 反分割系統還不支援。 */
+	/** 反分割照公告自動記（DR-105）：比例 0.14285714 是 7 股併一股，前一天 7,000 股 → 1,000 股。 */
 	@Test
-	void reverseSplitNeedsUser() {
-		trades.create(opening(PLEDGE_DAY, 1000L, "115.70"));
-		Long id = announce(RESUME, SplitKind.REVERSE_SPLIT, "0.2").getId();
+	void autoReverseSplit_recorded() {
+		trades.create(opening(PLEDGE_DAY, 7000L, "16.40"));
+		Long id = announce(RESUME, SplitKind.REVERSE_SPLIT, "0.14285714").getId();
+
+		assertThat(service.applyPending()).isEqualTo(1);
+
+		assertThat(recordOf(id)).containsEntry("outcome", "RECORDED");
+		assertThat(shares()).isEqualTo(1000L);
+		assertThat(jdbc.queryForObject("SELECT type FROM trade WHERE id = ?", String.class,
+				((Number) recordOf(id).get("trade_id")).longValue())).isEqualTo("REVERSE_SPLIT");
+	}
+
+	/** 反分割起點以前的公告不自動記（使用者可能已經自己記了）。 */
+	@Test
+	void autoReverseSplit_beforeReverseSince_needsUser() {
+		trades.create(opening(PLEDGE_DAY, 7000L, "16.40"));
+		Long id = announce(REVERSE_SINCE.minusDays(1), SplitKind.REVERSE_SPLIT, "0.14285714").getId();
 
 		service.applyPending();
 
 		assertThat(recordOf(id)).containsEntry("outcome", "NEEDS_USER")
-			.containsEntry("message", "反分割（好幾股併成一股）系統還不支援");
+			.containsEntry("message", "反分割請用「分割／反分割」表單自己記");
+		assertThat(shares()).isEqualTo(7000L);
+	}
+
+	/** 恢復買賣當天有交易：一樣不自動記。 */
+	@Test
+	void autoReverseSplit_tradeOnResumeDay_needsUser() {
+		trades.create(opening(PLEDGE_DAY, 7000L, "16.40"));
+		trades.create(opening(RESUME, 1000L, "115"));
+		Long id = announce(RESUME, SplitKind.REVERSE_SPLIT, "0.14285714").getId();
+
+		service.applyPending();
+
+		assertThat(recordOf(id)).containsEntry("outcome", "NEEDS_USER");
+		assertThat(shares()).isEqualTo(8000L);
+	}
+
+	/** 比例不是整數股併一股（0.4 是 5 股變 2 股）：不自動記。 */
+	@Test
+	void autoReverseSplit_nonWholeRatio_needsUser() {
+		trades.create(opening(PLEDGE_DAY, 7000L, "16.40"));
+		Long id = announce(RESUME, SplitKind.REVERSE_SPLIT, "0.4").getId();
+
+		service.applyPending();
+
+		assertThat(recordOf(id)).containsEntry("outcome", "NEEDS_USER")
+			.containsEntry("message", "1 股變 0.4 股，系統只能記 2～100 股併一股");
 	}
 
 	/** 恢復買賣當天有這檔的交易：分割會把當天的也乘上比例，系統不自動記。 */

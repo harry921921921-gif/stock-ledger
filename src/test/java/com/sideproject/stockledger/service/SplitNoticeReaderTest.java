@@ -154,6 +154,18 @@ class SplitNoticeReaderTest {
 				LocalDateTime.of(2026, 11, 25, 14, 10)));
 	}
 
+	/** 自動記的反分割（DR-105）。 */
+	@Test
+	void recordedReverseSplitNotice() {
+		Long tradeId = holdOpening();
+		Long id = announce(SplitKind.REVERSE_SPLIT, "0.14285714").getId();
+		records.saveAndFlush(AutoSplitRecord.of(currentUser.id(), id, AutoSplitOutcome.RECORDED, tradeId, null,
+				LocalDateTime.of(2026, 12, 8, 15, 0)));
+
+		assertThat(readerOn(TUESDAY).notices(currentUser.id())).containsExactly(new PageNotice(
+				"系統已自動記錄：0053 7 股併一股（證交所公告，恢復買賣 12/8）", "/stocks#trade-" + tradeId));
+	}
+
 	@Test
 	void autoRecordedNotice() {
 		Long tradeId = holdOpening();

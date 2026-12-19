@@ -650,7 +650,10 @@ public class TradeService {
 		catch (IllegalArgumentException ex) {
 			throw new TradeValidationException(trade.getType() == TradeType.SELL ? OVERSOLD : "這樣之後的賣出會超過持有股數");
 		}
-		checkCollateral(portfolio, trade.getStockId());
+		// 反分割、減資會減少持股：擔保股數由呼叫端照比例縮小後再用 checkCollateralNow 檢查（DR-105）
+		if (trade.getType() != TradeType.REVERSE_SPLIT && trade.getType() != TradeType.CAPITAL_REDUCTION) {
+			checkCollateral(portfolio, trade.getStockId());
+		}
 		for (Long loanId : loanIds) {
 			BigDecimal undeployed = portfolio.loans().get(loanId).lowestUndeployed();
 			if (undeployed.signum() < 0) {

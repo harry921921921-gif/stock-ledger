@@ -488,6 +488,28 @@ class StockControllerTest {
 			.andExpect(content().string(org.hamcrest.Matchers.not(containsString("value=\"SPLIT\""))));
 	}
 
+	/** 用表單記反分割（DR-105）：成功訊息寫出前後股數。 */
+	@Test
+	@WithUserDetails(value = "sc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)
+	void postReverseSplit_redirectsWithMessage() throws Exception {
+		jdbc.update("INSERT INTO stock (code, name, kind, dividends_per_year, updated_at) VALUES ('00632R', "
+				+ "'元大台灣50反1', 'ETF', 1, NOW())");
+		jdbc.update("INSERT INTO trade (user_id, type, trade_date, stock_id, shares, amount, created_at) "
+				+ "SELECT ?, 'OPENING', ?, id, 7000, 22960, NOW() FROM stock WHERE code = '00632R'", amyId,
+				today.minusDays(10));
+		MockHttpSession session = new MockHttpSession();
+		String form = mvc.perform(get("/stocks/split").session(session)).andReturn().getResponse()
+			.getContentAsString();
+		assertThat(form).contains("反分割");
+
+		mvc.perform(post("/stocks/split").session(session).with(csrf()).param("formToken", token(form))
+				.param("date", today.minusDays(2).toString()).param("stockCode", "00632R").param("ratio", "7")
+				.param("reverse", "true"))
+			.andExpect(redirectedUrl("/stocks"))
+			.andExpect(flash().attribute("message",
+					"已記錄反分割：00632R 7 股併一股（7,000 股變 1,000 股，擔保股數也一起 ÷ 7）"));
+	}
+
 	/** 從分割提醒點進來（DR-072）：表單帶好代號與日期。 */
 	@Test
 	@WithUserDetails(value = "sc-amy", setupBefore = TestExecutionEvent.TEST_EXECUTION)

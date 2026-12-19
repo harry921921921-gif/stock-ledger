@@ -15,10 +15,12 @@ import org.springframework.web.util.UriComponentsBuilder;
 import com.sideproject.stockledger.calculator.EffectiveRateSelector;
 import com.sideproject.stockledger.calculator.PriceDropCalculator;
 import com.sideproject.stockledger.calculator.RateCandidate;
+import com.sideproject.stockledger.calculator.SplitRatioCalculator;
 import com.sideproject.stockledger.dto.PageNotice;
 import com.sideproject.stockledger.entity.AutoSplitOutcome;
 import com.sideproject.stockledger.entity.AutoSplitRecord;
 import com.sideproject.stockledger.entity.RateKind;
+import com.sideproject.stockledger.entity.SplitKind;
 import com.sideproject.stockledger.entity.Stock;
 import com.sideproject.stockledger.entity.StockPrice;
 import com.sideproject.stockledger.entity.StockSplitAnnouncement;
@@ -90,7 +92,11 @@ class SplitNoticeReader {
 			}
 			String code = stocks.findById(a.getStockId()).map(Stock::getCode).orElse("");
 			if (r.getOutcome() == AutoSplitOutcome.RECORDED) {
-				result.add(new PageNotice("系統已自動記錄：" + code + " 一股拆" + plain(a.getRatio()) + "股（"
+				String what = a.getKind() == SplitKind.REVERSE_SPLIT
+						? " " + SplitRatioCalculator.reverseWhole(a.getRatio()).map(String::valueOf).orElse(plain(a.getRatio()))
+								+ " 股併一股"
+						: " 一股拆" + plain(a.getRatio()) + "股";
+				result.add(new PageNotice("系統已自動記錄：" + code + what + "（"
 						+ a.sourceLabel() + "公告，恢復買賣 " + monthDay(a.getResumeDate()) + "）",
 						"/stocks#trade-" + r.getTradeId()));
 			}

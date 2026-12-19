@@ -21,6 +21,7 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
 import com.sideproject.stockledger.dto.AllocationLine;
 import com.sideproject.stockledger.dto.DividendForm;
+import com.sideproject.stockledger.dto.CorporateActionResult;
 import com.sideproject.stockledger.dto.SplitForm;
 import com.sideproject.stockledger.dto.TradeForm;
 import com.sideproject.stockledger.entity.ActualBasis;
@@ -313,7 +314,7 @@ public class StockController {
 			@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date, Model model,
 			HttpSession session) {
 		// 從分割提醒點進來會帶代號與日期（DR-072）
-		model.addAttribute("form", new SplitForm(date == null ? trades.today() : date, code, null));
+		model.addAttribute("form", new SplitForm(date == null ? trades.today() : date, code, null, false));
 		model.addAttribute("formToken", tokens.issue(session));
 		return SPLIT_FORM;
 	}
@@ -330,7 +331,7 @@ public class StockController {
 			redirect.addFlashAttribute("message", "這個表單已經送出過或已失效，沒有重複新增；請在下方確認");
 			return "redirect:/stocks";
 		}
-		Trade saved;
+		CorporateActionResult saved;
 		try {
 			saved = splits.record(form);
 		}
@@ -344,8 +345,11 @@ public class StockController {
 			tokens.restore(session, formToken);
 			throw ex;
 		}
-		redirect.addFlashAttribute("message", "已記錄分割：" + form.stockCode() + " 一股變 " + form.ratio() + " 股（增加 "
-				+ String.format("%,d", saved.getShares()) + " 股，擔保股數也一起乘上 " + form.ratio() + "）");
+		redirect.addFlashAttribute("message", form.reverse()
+				? "已記錄反分割：" + form.stockCode() + " " + form.ratio() + " 股併一股（" + String.format("%,d", saved.sharesBefore())
+						+ " 股變 " + String.format("%,d", saved.sharesAfter()) + " 股，擔保股數也一起 ÷ " + form.ratio() + "）"
+				: "已記錄分割：" + form.stockCode() + " 一股變 " + form.ratio() + " 股（增加 "
+						+ String.format("%,d", saved.trade().getShares()) + " 股，擔保股數也一起乘上 " + form.ratio() + "）");
 		return "redirect:/stocks";
 	}
 
